@@ -156,20 +156,36 @@
                     <div class="snippet-row"><code>#! no notes</code> <button class="btn-insert" title="Turns off the hidden BUILDER NOTES box (e.g. when compiling a piece to paste into an existing form)" data-snippet="#! no notes\n">Insert</button></div>
                     <div class="snippet-row"><code>[allfields] Entry Summary</code> <button class="btn-insert" title="A formatted summary of every answered field, saved in the entry (add ~showBlanks to list unanswered ones)" data-snippet="[allfields] Entry Summary\n">Insert</button></div>
                     <div class="snippet-row">
-                        <code>+++ ![radio]<br/>- Choice 1</code>
-                        <button class="btn-insert" data-snippet="+++ ![radio]\n- Choice 1\n- Choice 2\nQuestion_1\nQuestion_2\n+++\n">Insert</button>
+                        <code>+++ ![radio] Question 1<br/>Question 2<br/>- Choice 1</code>
+                        <button class="btn-insert" title="Many questions with the same choices: the first question goes after [radio], the rest below it, then the choices" data-snippet="+++ ![radio] Question 1\nQuestion 2\n- Choice 1\n- Choice 2\n+++\n">Insert</button>
                     </div>
                     <div class="snippet-row">
-                        <code>+++ ![radio] Notes?<br/>- Choice 1</code>
-                        <button class="btn-insert" title="Each question gets a Notes choice that opens a required notes box" data-snippet="+++ ![radio] Notes?\n- Choice 1\n- Choice 2\nQuestion_1\nQuestion_2\n+++\n">Insert</button>
+                        <code>+++ ![radio] Question 1<br/>Question 2<br/>- Pass {green}</code>
+                        <button class="btn-insert" title="Checklist: every question gets colored Pass / Fail / N/A buttons in a row" data-snippet="+++ ![radio] Question 1\nQuestion 2\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n+++\n">Insert</button>
+                    </div>
+                </div>
+
+                <div class="snippet-category">
+                    <h3>📝 Text Area Under a Question</h3>
+                    <div class="snippet-row">
+                        <code>![radio] Is the first aid kit stocked?<br/>- Pass {green}<br/>- Fail {red}<br/>- N/A {gray}<br/>!+ Explain if Fail <span class="snippet-note">↑ appears when Fail is picked. It must be filled in.</span></code>
+                        <button class="btn-insert" data-snippet="![radio] Is the first aid kit stocked?\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ Explain if Fail\n">Insert</button>
                     </div>
                     <div class="snippet-row">
-                        <code>+++ ![radio] Notes<br/>- Choice 1</code>
-                        <button class="btn-insert" title="Each question gets an optional notes box underneath" data-snippet="+++ ![radio] Notes\n- Choice 1\n- Choice 2\nQuestion_1\nQuestion_2\n+++\n">Insert</button>
+                        <code>![radio] Is the area barricaded?<br/>- Pass {green}<br/>- Fail {red}<br/>- N/A {gray}<br/>!+ Explain if Fail, N/A <span class="snippet-note">↑ appears when Fail or N/A is picked. It must be filled in.</span></code>
+                        <button class="btn-insert" data-snippet="![radio] Is the area barricaded?\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ Explain if Fail, N/A\n">Insert</button>
                     </div>
                     <div class="snippet-row">
-                        <code>+++ ![radio]<br/>- Pass {green}</code>
-                        <button class="btn-insert" title="Checklist: every question gets colored Pass / Fail / N/A buttons in a row" data-snippet="+++ ![radio]\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\nQuestion_1\nQuestion_2\n+++\n">Insert</button>
+                        <code>![radio] Any other concerns?<br/>- Yes<br/>- No<br/>+ Notes <span class="snippet-note">↑ always shown. Filling it in is optional.</span></code>
+                        <button class="btn-insert" data-snippet="![radio] Any other concerns?\n- Yes\n- No\n+ Notes\n">Insert</button>
+                    </div>
+                    <div class="snippet-row">
+                        <code>![radio] Was the crew briefed?<br/>- Yes<br/>- No<br/>!+ Notes <span class="snippet-note">↑ always shown. It must be filled in.</span></code>
+                        <button class="btn-insert" data-snippet="![radio] Was the crew briefed?\n- Yes\n- No\n!+ Notes\n">Insert</button>
+                    </div>
+                    <div class="snippet-row">
+                        <code>+++ ![radio] Is the first aid kit stocked?<br/>Are fire extinguishers inspected?<br/>- Pass {green}<br/>- Fail {red}<br/>- N/A {gray}<br/>!+ Explain if Fail <span class="snippet-note">↑ each question gets its own text area</span><br/>+++</code>
+                        <button class="btn-insert" data-snippet="+++ ![radio] Is the first aid kit stocked?\nAre fire extinguishers inspected?\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ Explain if Fail\n+++\n">Insert</button>
                     </div>
                 </div>
 

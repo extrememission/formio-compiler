@@ -116,6 +116,14 @@ async function buildFormPdf(PDFLib, components, title, opts) {
     index(components);
 
     function condText(c) {
+        // "!+ Explain if Fail, N/A" text areas show on any of several answers
+        const multi = c && typeof c.customConditional === 'string' && c.customConditional.match(/^\/\/ Shows when .* is (.+)\nvar v = row && row\[("[^"]+")\]/);
+        if (multi) {
+            const key = JSON.parse(multi[2]);
+            const target = byKey.get(key);
+            const near = prevKey.get(c.key) === key || (target && prevKey.get(c.key) && prevKey.get(c.key).startsWith(key + '_'));
+            return T(near || !target ? `If ${multi[1]}:` : `If ${target.label || key} is ${multi[1]}:`);
+        }
         const cond = c && c.conditional;
         if (!cond || !cond.when || /^addAnother_/.test(cond.when)) return '';
         const target = byKey.get(cond.when);
@@ -123,7 +131,7 @@ async function buildFormPdf(PDFLib, components, title, opts) {
         const not = String(cond.show) === 'false';
         const choices = (target.values && target.values.length ? target.values : (target.data && target.data.values) || []);
         const hit = choices.find(o => o && String(o.value) === String(cond.eq));
-        let what = hit ? hit.label : String(cond.eq);
+        let what = hit ? htmlToText(hit.label) : String(cond.eq);
         if (target.type === 'checkbox') what = String(cond.eq) === 'true' ? 'checked' : 'not checked';
         const near = prevKey.get(c.key) === cond.when;
         if (target.type === 'checkbox') return T(`If ${near ? 'above is' : (target.label || '') + ' is'} ${what}:`);

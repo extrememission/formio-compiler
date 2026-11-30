@@ -166,6 +166,7 @@ button i { margin-right: 5px; }
 .snippet-category h3 { margin-top: 0; margin-bottom: 10px; font-size: 0.95rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
 .snippet-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; background: var(--input-bg); }
 .snippet-row code { font-family: 'JetBrains Mono', monospace; color: var(--text-main); font-size: 0.9rem; }
+.snippet-note { display: block; margin-top: 2px; font-family: 'Inter', sans-serif; color: var(--text-muted); font-size: 0.8rem; }
 .btn-insert { background: rgba(0, 122, 204, 0.1); color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 4px 10px; font-size: 0.8rem; font-weight: 600; cursor: pointer; transition: all 0.2s; }
 .btn-insert:hover { background: var(--accent); color: #fff; }
 

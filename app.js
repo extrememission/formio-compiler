@@ -83,12 +83,12 @@ const templates = [
             '- Night',
             '',
             '[panel] Checklist',
-            '+++ ![radio] Notes?',
-            '- Pass',
-            '- Fail',
-            'Guards and shields in place?',
+            '+++ ![radio] Guards and shields in place?',
             'Emergency stop works?',
             'Fluid levels correct?',
+            '- Pass',
+            '- Fail',
+            '!+ Explain if Fail',
             '+++',
             '![radio] Overall Condition',
             '- Good',
@@ -130,12 +130,12 @@ const templates = [
             '[number] Crew Size',
             '',
             '[panel] Site Checks',
-            '+++ ![radio] Notes?',
-            '- Yes',
-            '- No',
-            'Toolbox talk held?',
+            '+++ ![radio] Toolbox talk held?',
             'Site secured overnight?',
             'Any injuries today?',
+            '- Yes',
+            '- No',
+            '+ Notes',
             '+++',
             '',
             '[panel] Hours',
@@ -589,6 +589,9 @@ function unrollRepeatGroup(groupDef) {
             } else if (condObj) {
                 clone.conditional = condObj;
             }
+            if (clone.customConditional) {
+                groupKeys.forEach(k => { clone.customConditional = clone.customConditional.split(JSON.stringify(k)).join(JSON.stringify(`${k}_${i}`)); });
+            }
             results.push(clone);
         });
 
@@ -806,15 +809,56 @@ function addChoice(comp, optText, row) {
     list.push({ label, value: choiceValue(comp, text) });
 }
 
-function buildNotes(question, term, conditional) {
-    const notes = { label: term, key: question.key + '_notes', type: 'textarea', autoExpand: true, input: true, tableView: true, clearOnHide: false };
-    if (conditional) {
-        const value = choiceValue(question, term);
-        (question.type === 'select' ? question.data.values : question.values).push({ label: term, value });
-        notes.validate = { required: true };
-        notes.conditional = { show: true, when: question.key, eq: value };
+// "+ Notes", "!+ Explain if Fail", "!+ Explain if Fail, N/A": a text area under a question's choices
+function parseTextAreaLine(line, row) {
+    const m = line.match(/^(!?)\+(?!\+)\s*(.*)$/);
+    if (!m) return null;
+    const rest = m[2].trim();
+    const cond = rest.match(/^(?:(.*?)\s+)?if\s+(.+)$/i);
+    const label = (cond ? cond[1] || 'Explain' : rest).trim();
+    const triggers = cond ? cond[2].split(',').map(t => t.replace(/\{\s*\w+\s*\}/g, '').trim()).filter(Boolean) : [];
+    if (!label) return { row, error: 'Write a label after the +, e.g. + Notes' };
+    return { row, required: m[1] === '!', label, triggers };
+}
+
+// Checks the "if" choices against the question; returns their saved values, or null after a warning
+function textAreaTriggers(question, def, report) {
+    if (!def.triggers.length) return [];
+    if (!['radio', 'select'].includes(question.type)) {
+        if (report) compileWarnings.push({ row: def.row, text: 'A text area with "if" only works under a radio or dropdown question' });
+        return null;
     }
-    return notes;
+    const choices = choicesOf(question);
+    const values = [];
+    for (const t of def.triggers) {
+        const hit = choices.find(o => String(plainLabel(o.label)).toLowerCase() === t.toLowerCase() || String(o.value) === t);
+        if (!hit) {
+            if (report) compileWarnings.push({ row: def.row, text: `"${t}" isn't one of this question's choices. Check the spelling after "if".` });
+            return null;
+        }
+        values.push(hit.value);
+    }
+    return values;
+}
+
+function buildTextArea(question, def, values) {
+    const slug = generateSmartKey(def.label).replace(/_[^_]*$/, '');
+    const area = { label: def.label, key: question.key + '_' + slug, type: 'textarea', autoExpand: true, input: true, tableView: true, clearOnHide: false };
+    if (def.required) area.validate = { required: true };
+    if (values.length === 1) {
+        area.conditional = { show: true, when: question.key, eq: values[0] };
+    } else if (values.length > 1) {
+        const k = JSON.stringify(question.key);
+        area.customConditional = `// Shows when ${question.label || question.key} is ${def.triggers.join(' or ')}\n`
+            + `var v = row && row[${k}] !== undefined ? row[${k}] : data[${k}];\n`
+            + `show = ${JSON.stringify(values)}.indexOf(v) !== -1;`;
+    }
+    return area;
+}
+
+function textAreaHint(def, each) {
+    const when = def.triggers.length ? `appears when ${def.triggers.join(' or ')} is picked` : 'is always shown';
+    return `${each ? 'Each question gets a' : 'A'} text area "${def.label}" that ${when}. ${def.required ? 'It must be filled in.' : 'Filling it in is optional.'}`;
 }
 
 function findGridColumn(target, grids) {
@@ -1594,7 +1638,7 @@ function addBuilderNotes(rootComponents, pages, userNotes, hasCharts) {
         if (c.properties && c.properties.photoPlaceholder === 'true') found.add('photo');
         if (c.type === 'editgrid' && c.templates) found.add('widths');
         if (c.calculateValue) found.add('calculated');
-        if (c.conditional && c.conditional.when) found.add('showWhen');
+        if ((c.conditional && c.conditional.when) || /^\/\/ Shows when /.test(c.customConditional || '')) found.add('showWhen');
         childListsOf(c).forEach(walk);
     });
     walk(rootComponents);
@@ -1680,20 +1724,52 @@ function compileShorthandUnsafe() {
     const settingEntries = [];
     settingTargetTypes = [];
 
-    const applyBulkSettings = (bd) => {
-        if (!bd || !bd.settings) return;
+    let currentRow = 0;
+    const pushInto = (parent, comp, row) => {
+        if (!parent) rootComponents.push(comp);
+        else if (parent.type === 'table') addToTable(parent, comp, row);
+        else parent.components.push(comp);
+    };
+    const pushComponent = (comp) => pushInto(containerStack[containerStack.length - 1], comp, currentRow);
+    const areaKeys = new Map();
+    const addTextArea = (question, def, report, parent, row) => {
+        const values = textAreaTriggers(question, def, report);
+        if (values === null) return;
+        const area = buildTextArea(question, def, values);
+        const used = areaKeys.get(question) || new Set();
+        if (used.has(area.key)) {
+            if (report) compileWarnings.push({ row: def.row, text: `This question already has a text area labeled "${def.label}": use a different label` });
+            return;
+        }
+        used.add(area.key);
+        areaKeys.set(question, used);
+        if (parent === undefined) pushComponent(area); else pushInto(parent, area, row);
+        if (report) compileHints.push({ row: def.row, text: textAreaHint(def, parent !== undefined) });
+    };
+
+    // A bulk block is built when it closes, so questions, choices and + lines can come in any order
+    const finishBulk = (bd) => {
+        if (!bd) return;
+        if (!bd.questionLines.length) compileWarnings.push({ row: bd.row, text: 'This bulk block has no questions: put the first question after the type, e.g. +++ ![radio] Is the area clean?' });
+        bd.questionLines.forEach(({ text, row }, n) => {
+            const comp = buildComponent(bd.type, text, bd.choices, bd.required, bd.asIs, row);
+            if (['radio', 'selectboxes'].includes(comp.type)) {
+                comp.values = comp.values || [];
+                bd.markdownChoices.forEach(opt => comp.values.push({ label: opt.label, value: choiceValue(comp, opt.text) }));
+            } else if (comp.type === 'select') {
+                comp.data = comp.data || { values: [] };
+                comp.data.values = comp.data.values || [];
+                bd.markdownChoices.forEach(opt => comp.data.values.push({ label: opt.label, value: choiceValue(comp, opt.text) }));
+            }
+            pushInto(bd.parent, comp, row);
+            lineComps[row] = comp;
+            bd.questions.push(comp);
+            bd.textAreas.forEach(def => addTextArea(comp, def, n === 0, bd.parent, row));
+        });
         bd.questions.forEach((q, n) => bd.settings.forEach(s => {
             applySetting(q, s.setting, s.row, n === 0);
             settingEntries.push({ comp: q, setting: s.setting, row: s.row });
         }));
-    };
-
-    let currentRow = 0;
-    const pushComponent = (comp) => {
-        const parent = containerStack[containerStack.length - 1];
-        if (!parent) rootComponents.push(comp);
-        else if (parent.type === 'table') addToTable(parent, comp, currentRow);
-        else parent.components.push(comp);
     };
     const pages = [];
     pageRows = new Map();
@@ -1759,7 +1835,7 @@ function compileShorthandUnsafe() {
 
         const pageMatch = line.match(/^===\s*(?:Page\s*:)?\s*(.*)$/i);
         if (pageMatch) {
-            if (inBulkMode) { applyBulkSettings(bulkDef); inBulkMode = false; bulkDef = null; }
+            if (inBulkMode) { finishBulk(bulkDef); inBulkMode = false; bulkDef = null; }
             while (containerStack.length > 0) popContainer();
             const title = pageMatch[1].trim() || 'Page ' + (pages.length + 1);
             const page = { title, label: title, key: generateSmartKey(title), type: 'panel', input: false, tableView: false, components: [] };
@@ -1775,7 +1851,7 @@ function compileShorthandUnsafe() {
 
         if (line.startsWith('+++')) {
             lastFieldComponent = null;
-            if (inBulkMode) { applyBulkSettings(bulkDef); inBulkMode = false; bulkDef = null; settingsTarget = null; }
+            if (inBulkMode) { finishBulk(bulkDef); inBulkMode = false; bulkDef = null; settingsTarget = null; }
             else if (!parseComponentDef(line.substring(3).trim())) {
                 compileWarnings.push({ row: i, text: 'A Bulk block must start with a type, e.g. "+++ ![radio]". This "+++" has none and no block is open, so it was skipped. Check the line that should open this block.' });
             } else {
@@ -1787,14 +1863,10 @@ function compileShorthandUnsafe() {
                 settingsTarget = bulkDef;
                 settingTargetTypes[i] = formioTypeOf(bulkDef.type);
                 flagUnusedAsIs(bulkDef, i);
-                const term = (bulkDef.label || '').trim();
-                bulkDef.notesConditional = term.endsWith('?');
-                bulkDef.notesTerm = bulkDef.notesConditional ? term.slice(0, -1).trim() : term;
                 bulkDef.row = i;
-                if (bulkDef.notesTerm && !['radio', 'select'].includes(bulkDef.type)) {
-                    compileWarnings.push({ row: i, text: `Notes ("${term}") only work with radio and select bulk blocks: ignored` });
-                    bulkDef.notesTerm = '';
-                }
+                bulkDef.parent = containerStack[containerStack.length - 1];
+                bulkDef.textAreas = [];
+                bulkDef.questionLines = bulkDef.label ? [{ text: bulkDef.label, row: i }] : [];
             }
             continue;
         }
@@ -1843,6 +1915,7 @@ function compileShorthandUnsafe() {
             settingTargetTypes[i] = formioTypeOf(bulkDef.type);
             if (line.startsWith('- ') || line === '-') {
                 const opt = line.substring(2).trim();
+                if (bulkDef.textAreas.length) compileWarnings.push({ row: i, text: 'Put the + line after the choices' });
                 if (!opt) {
                     compileWarnings.push({ row: i, text: 'Empty choice: skipped' });
                 } else {
@@ -1855,32 +1928,14 @@ function compileShorthandUnsafe() {
                 continue;
             }
 
-            const comp = buildComponent(bulkDef.type, line, bulkDef.choices, bulkDef.required, bulkDef.asIs, i);
-            if (bulkDef.markdownChoices.length > 0) {
-                if (comp.type === 'radio' || comp.type === 'selectboxes') {
-                    comp.values = comp.values || [];
-                    bulkDef.markdownChoices.forEach(opt => {
-                        comp.values.push({ label: opt.label, value: choiceValue(comp, opt.text) });
-                    });
-                } else if (comp.type === 'select') {
-                    comp.data = comp.data || { values: [] };
-                    comp.data.values = comp.data.values || [];
-                    bulkDef.markdownChoices.forEach(opt => {
-                        comp.data.values.push({ label: opt.label, value: choiceValue(comp, opt.text) });
-                    });
-                }
+            const area = parseTextAreaLine(line, i);
+            if (area) {
+                if (area.error) compileWarnings.push({ row: i, text: area.error });
+                else bulkDef.textAreas.push(area);
+                continue;
             }
-            pushComponent(comp);
-            lineComps[i] = comp;
-            bulkDef.questions.push(comp);
-            if (bulkDef.notesTerm) {
-                const listed = (comp.type === 'select' ? comp.data.values : comp.values).map(o => plainLabel(o.label));
-                if (bulkDef.notesConditional && listed.includes(bulkDef.notesTerm) && !bulkDef.flaggedDup) {
-                    compileWarnings.push({ row: bulkDef.row, text: `"${bulkDef.notesTerm}" is already a listed choice; it's added automatically, so it will appear twice` });
-                    bulkDef.flaggedDup = true;
-                }
-                pushComponent(buildNotes(comp, bulkDef.notesTerm, bulkDef.notesConditional));
-            }
+
+            bulkDef.questionLines.push({ text: line, row: i });
             continue;
         }
 
@@ -1948,13 +2003,23 @@ function compileShorthandUnsafe() {
         } else if ((line.startsWith('- ') || line === '-') && lastFieldComponent) {
             lineComps[i] = lastFieldComponent;
             settingTargetTypes[i] = lastFieldComponent.type;
+            if (areaKeys.has(lastFieldComponent)) compileWarnings.push({ row: i, text: 'Put the + line after the choices' });
             addChoice(lastFieldComponent, line.substring(2).trim(), i);
+        } else if (parseTextAreaLine(line, i)) {
+            const area = parseTextAreaLine(line, i);
+            if (area.error) compileWarnings.push({ row: i, text: area.error });
+            else if (!lastFieldComponent) compileWarnings.push({ row: i, text: 'A + line adds a text area under a question: put it right after the question\'s choices' });
+            else {
+                lineComps[i] = lastFieldComponent;
+                settingTargetTypes[i] = lastFieldComponent.type;
+                addTextArea(lastFieldComponent, area, true);
+            }
         } else {
             lastFieldComponent = null;
             settingsTarget = null;
         }
     }
-    if (inBulkMode) applyBulkSettings(bulkDef);
+    if (inBulkMode) finishBulk(bulkDef);
     if (pdfMode) pdfNotes.forEach(n => (n.warn ? compileWarnings : compileHints).push({ row: n.row, text: n.text }));
 
     while (containerStack.length > 0) popContainer();
@@ -2167,7 +2232,10 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
         ['PDF table rows', `${PDF_GRID_ROWS} blank rows`, code('~rows: N') + ' (1–200) under a grid', code('~rows: 10')],
         ['PDF page style', 'Letter pages', `A ${code('#! pdf')} line: ${code('long')} = one long page, ${code('phone')} = one long phone-width page`, code('#! pdf phone')],
         ['Repeat copies', String(REPEAT_COPIES), code('[repeat: N]'), code('[repeat: 2] Defect')],
-        ['Show a field only when…', 'Always shown', code('~showWhen: Label = Choice'), code('~showWhen: Condition = Needs Repair')]
+        ['Show a field only when…', 'Always shown', code('~showWhen: Label = Choice'), code('~showWhen: Condition = Needs Repair')],
+        ['Text area under a question', 'None',
+            `A ${code('+')} line after the choices adds a text area. ${code('!')} in front: it must be filled in. ${code('if')} and a choice: it appears only when that choice is picked (${code('if Fail, N/A')} for either). In a ${code('+++')} block, every question gets one.`,
+            code('![radio] Is the first aid kit stocked?\n- Pass {green}\n- Fail {red}\n!+ Explain if Fail')]
     ];
     document.getElementById('defaults-pane').innerHTML =
         '<table class="defaults-table"><thead><tr><th>Feature</th><th>Default</th><th>Change it with</th><th>Example</th></tr></thead><tbody>' +
@@ -2235,7 +2303,10 @@ const quickSnippets = [
     { name: 'email', desc: 'Email Input', syntax: '[email] ${1:Email}' },
     { name: 'radio', desc: 'Radio Buttons', syntax: '[radio] ${1:Question}\n- ${2:Choice 1}\n- ${3:Choice 2}' },
     { name: 'radiocolors', desc: 'Radio with colored button choices', syntax: '[radio] ${1:Question}\n~inline\n- ${2:Good} {green}\n- ${3:Needs Repair} {yellow}\n- ${4:Out of Service} {red}' },
-    { name: 'checklistcolors', desc: 'Checklist: colored Pass / Fail / N/A on each question', syntax: '+++ ![radio]\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n${1:Question 1}\n${2:Question 2}\n+++' },
+    { name: 'checklistcolors', desc: 'Checklist: colored Pass / Fail / N/A on each question', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n+++' },
+    { name: 'radioexplain', desc: 'Question with a text area that appears when Fail is picked', syntax: '![radio] ${1:Question}\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ ${2:Explain} if ${3:Fail}' },
+    { name: 'radionotes', desc: 'Question with a text area that is always shown', syntax: '![radio] ${1:Question}\n- ${2:Yes}\n- ${3:No}\n+ ${4:Notes}' },
+    { name: 'checklistexplain', desc: 'Checklist: each question gets a text area when Fail is picked', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ ${3:Explain} if ${4:Fail}\n+++' },
     { name: 'select', desc: 'Select Dropdown', syntax: '[select] ${1:Question}\n- ${2:Choice 1}\n- ${3:Choice 2}' },
     { name: 'selectboxes', desc: 'Checkboxes (Multi)', syntax: '[selectboxes] ${1:Question}\n- ${2:Choice 1}\n- ${3:Choice 2}' },
     { name: 'fsworkers', desc: 'Worker select', syntax: '[fsworkers] ${1:Worker}' },
@@ -2255,9 +2326,7 @@ const quickSnippets = [
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
     { name: 'notes', desc: 'Note for future form builders (hidden Builder Notes box)', syntax: '[notes] ${1:Note for whoever edits this form later}' },
     { name: 'nonotes', desc: 'Turn off the hidden Builder Notes box', syntax: '#! no notes' },
-    { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio]\n- ${1:Choice 1}\n- ${2:Choice 2}\n${3:Question 1}\n${4:Question 2}\n+++' },
-    { name: 'bulknotesif', desc: 'Bulk + notes when picked', syntax: '+++ ![radio] ${1:Notes}?\n- ${2:Choice 1}\n- ${3:Choice 2}\n${4:Question 1}\n${5:Question 2}\n+++' },
-    { name: 'bulknotes', desc: 'Bulk + always-on notes', syntax: '+++ ![radio] ${1:Notes}\n- ${2:Choice 1}\n- ${3:Choice 2}\n${4:Question 1}\n${5:Question 2}\n+++' }
+    { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n- ${3:Choice 1}\n- ${4:Choice 2}\n+++' }
 ];
 
 // Plain words people type after [ to find a component (shown and searched in the [ list)
@@ -2281,6 +2350,9 @@ const snippetAliases = {
     radio: 'pick one, options',
     radiocolors: 'colors, buttons, status',
     checklistcolors: 'pass fail, inspection',
+    radioexplain: 'explain, follow up, if fail, comment box',
+    radionotes: 'notes box, comments box',
+    checklistexplain: 'checklist explain, inspection explain',
     select: 'dropdown, pick list, menu',
     selectboxes: 'checkboxes, pick many',
     checkbox: 'tick, agree, yes no',
@@ -2321,6 +2393,32 @@ shorthand.completers = [{
             score: 100 - i
         })));
         callback(null, main.concat(aliases));
+    }
+}, {
+    // "+" under a question's choices: text area lines; after "if": that question's choices
+    id: 'textAreaLines',
+    identifierRegexps: [/[+!\w\/]/],
+    triggerCharacters: ['+'],
+    getCompletions(ed, session, pos, prefix, callback) {
+        const before = session.getLine(pos.row).slice(0, pos.column);
+        let r = pos.row - 1;
+        while (r >= 0 && /^\s*(!?\+(?!\+)|~)/.test(session.getLine(r))) r--;
+        if (r < 0 || !/^\s*-\s/.test(session.getLine(r))) return callback(null, []);
+        if (/^\s*!?\+(?!\+)\s.*\bif\s/i.test(before)) {
+            const choices = [];
+            for (; r >= 0 && /^\s*(-\s|~)/.test(session.getLine(r)); r--) {
+                const m = session.getLine(r).match(/^\s*-\s+(.*?)\s*(\{\s*\w+\s*\})?\s*$/);
+                if (m && m[1]) choices.unshift(m[1]);
+            }
+            return callback(null, choices.map((c, i) => ({ caption: c, value: c, meta: 'choice', score: 100 - i })));
+        }
+        if (!/^\s*!?\+$/.test(before)) return callback(null, []);
+        callback(null, [
+            ['!+ Explain if Fail', '!+ ${1:Explain} if ${2:Fail}', 'Adds a text area that appears when Fail is picked. It must be filled in.'],
+            ['!+ Explain if Fail, N/A', '!+ ${1:Explain} if ${2:Fail, N/A}', 'Adds a text area that appears when Fail or N/A is picked. It must be filled in.'],
+            ['+ Notes', '+ ${1:Notes}', 'Adds a text area that is always shown. Filling it in is optional.'],
+            ['!+ Notes', '!+ ${1:Notes}', 'Adds a text area that is always shown. It must be filled in.']
+        ].map(([caption, snippet, docText], i) => ({ caption, snippet, docText, meta: 'text area', score: 1000 - i })));
     }
 }];
 initSettings();
