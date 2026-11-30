@@ -1735,6 +1735,15 @@ function compileShorthandUnsafe() {
             continue;
         }
 
+        if (line === '<<<' || line === '>>>') {
+            if (!compileWarnings.some(w => w.row === i)) {
+                compileWarnings.push({ row: i, text: '<<< and >>> wrap multi-line HTML: put <<< right under an empty [content] or [html: tag] line' });
+            }
+            lastFieldComponent = null;
+            settingsTarget = null;
+            continue;
+        }
+
         const notesLine = line.match(/^[!@]*\[notes\]\s*(.*)$/i);
         if (notesLine) {
             if (notesLine[1].trim()) {
@@ -1890,6 +1899,17 @@ function compileShorthandUnsafe() {
 
         if (line.match(/^[!@]*\[/)) {
             const def = parseComponentDef(line);
+            // Multi-line HTML: an empty [content] or [html: tag] line, then <<<, the HTML, and >>>
+            let blockEnd = -1;
+            if (def && ['content', 'html'].includes(def.type) && !def.label && i + 1 < lines.length && lines[i + 1].trim() === '<<<') {
+                for (let j = i + 2; j < lines.length; j++) if (lines[j].trim() === '>>>') { blockEnd = j; break; }
+                if (blockEnd === -1) {
+                    compileWarnings.push({ row: i + 1, text: 'This HTML block has no closing >>> line: add >>> on its own line after the HTML' });
+                } else {
+                    def.label = lines.slice(i + 2, blockEnd).map(l => l.replace(/\r$/, '')).join('\n').trim();
+                    if (!def.label) compileWarnings.push({ row: i + 1, text: 'Empty HTML block: put the HTML between <<< and >>>' });
+                }
+            }
             if (def) {
                 flagUnusedAsIs(def, i);
                 const comp = buildComponent(def.type, def.label, def.choices, def.required, def.asIs, i);
@@ -1919,6 +1939,10 @@ function compileShorthandUnsafe() {
                 } else {
                     pushComponent(comp);
                     lastFieldComponent = comp;
+                }
+                if (blockEnd !== -1) {
+                    for (let k = i + 1; k <= blockEnd; k++) { lineComps[k] = comp; settingTargetTypes[k] = comp.type; }
+                    i = blockEnd;
                 }
             }
         } else if ((line.startsWith('- ') || line === '-') && lastFieldComponent) {
@@ -2224,6 +2248,8 @@ const quickSnippets = [
     { name: 'signature', desc: 'Signature Pad', syntax: '[signature] ${1:Signature}' },
     { name: 'html', desc: 'HTML Element', syntax: '[html: ${2:h2}] ${1:Heading}' },
     { name: 'content', desc: 'HTML Content', syntax: '[content] ${1:<p>Content</p>}' },
+    { name: 'contentblock', desc: 'HTML Content, multi-line (paste HTML between <<< and >>>)', syntax: '[content]\n<<<\n${1:<p>Paste HTML here</p>}\n>>>' },
+    { name: 'htmlblock', desc: 'HTML Element, multi-line (paste HTML between <<< and >>>)', syntax: '[html: ${1:div}]\n<<<\n${2:<p>Paste HTML here</p>}\n>>>' },
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
@@ -2262,6 +2288,8 @@ const snippetAliases = {
     photo: 'camera, picture, image, upload',
     html: 'heading, title',
     content: 'instructions, text block',
+    contentblock: 'paste html, tinymce, multi-line',
+    htmlblock: 'html block',
     print: 'pdf, export',
     allfields: 'summary, review',
     notes: 'builder notes, comment, memo',
