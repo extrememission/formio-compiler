@@ -1583,6 +1583,48 @@ function normalizeChoiceDefaults(list) {
     });
 }
 
+// A hidden Content box at the top that explains this form's special setups to whoever edits it later in the builder
+function addBuilderNotes(rootComponents, pages, userNotes, hasCharts) {
+    const found = new Set();
+    const walk = (list) => (list || []).forEach(c => {
+        if (!c) return;
+        const choices = ['radio', 'select', 'selectboxes'].includes(c.type) ? choicesOf(c) : [];
+        if (choices.some(o => COLOR_LABEL.test(String(o.label)))) found.add('colors');
+        if (choices.length && !asIsComps.has(c)) found.add('codes');
+        if (c.properties && c.properties.photoPlaceholder === 'true') found.add('photo');
+        if (c.type === 'editgrid' && c.templates) found.add('widths');
+        if (c.calculateValue) found.add('calculated');
+        if (c.conditional && c.conditional.when) found.add('showWhen');
+        childListsOf(c).forEach(walk);
+    });
+    walk(rootComponents);
+    if (hasCharts) found.add('charts');
+    if (!found.size && !userNotes.length) return;
+
+    const code = (s) => '<code>' + escapeHtml(s) + '</code>';
+    const colorList = Object.entries(CHOICE_COLORS).map(([word, cls]) => `${code('btn-' + cls)} ${word}`).join(', ');
+    const notes = {
+        colors: `<b>Colored choices:</b> a choice's label is a colored button, for example ${code('<span class="btn btn-danger btn-sm">Fail</span>')} with the value ${code('Fail')}. To add one, copy an existing choice and change the text and the color class: ${colorList}. Keep the value as the plain text.`,
+        codes: '<b>Choice values:</b> some questions save generated codes (like ' + code('dayShift_k3x9') + ') instead of the label text. See the Data tab of those questions.',
+        photo: '<b>Photo placeholders:</b> each yellow PHOTO PLACEHOLDER box stands in for a photo field. Replace it with your platform\'s photo component (make it required if the box says so), then delete the box.',
+        widths: '<b>Edit grid column widths:</b> set in the grid\'s Templates (Header and Row): each column\'s width is in the ' + code('var w = {...}') + ' list, in Bootstrap columns (the columns share 10 of 12; the last 2 hold the edit/delete buttons).',
+        calculated: '<b>Calculated fields:</b> fields that fill themselves in have their formula under Data &gt; Calculated Value. They update live and are read-only.',
+        showWhen: '<b>Show-when fields:</b> some fields only appear after a certain answer. See each field\'s Conditional tab.',
+        charts: '<b>Charts:</b> each chart is an HTML Element that redraws itself from the form data. The fields it charts are listed at the top of its content.'
+    };
+    const parts = Object.keys(notes).filter(k => found.has(k)).map(k => notes[k]);
+    if (userNotes.length) parts.push('<b>Notes:</b><br>' + userNotes.map(escapeHtml).join('<br>'));
+    const box = {
+        label: 'BUILDER NOTES', key: generateSmartKey('builderNotes'), type: 'content', input: false, tableView: false, hidden: true,
+        html: '<div class="alert alert-info"><b><i class="fa fa-sticky-note"></i> BUILDER NOTES</b> (hidden from people filling out the form)<br><br>' + parts.join('<br><br>') + '</div>'
+    };
+
+    const only = rootComponents.length === 1 ? rootComponents[0] : null;
+    if (pages.length) pages[0].components.unshift(box);
+    else if (only && ['panel', 'fieldset', 'well'].includes(only.type)) only.components.unshift(box);
+    else rootComponents.unshift(box);
+}
+
 const DEFAULT_LABELS = { content: 'Content', htmlelement: 'HTML' };
 function ensureLabels(list) {
     (list || []).forEach(c => {
@@ -1631,6 +1673,8 @@ function compileShorthandUnsafe() {
     let containerStack = [];
     let inBulkMode = false;
     let bulkDef = null;
+    let builderNotesOff = false;
+    const userNotes = [];
     let lastFieldComponent = null;
     let settingsTarget = null;
     const settingEntries = [];
@@ -1680,8 +1724,27 @@ function compileShorthandUnsafe() {
             continue;
         }
 
+        if (/^#!\s*no\s*notes\s*$/i.test(line)) {
+            builderNotesOff = true;
+            compileHints.push({ row: i, text: 'No hidden Builder Notes box will be added' });
+            continue;
+        }
+
         if (/^#\s/.test(line)) {
             formTitle = line.slice(1).trim();
+            continue;
+        }
+
+        const notesLine = line.match(/^[!@]*\[notes\]\s*(.*)$/i);
+        if (notesLine) {
+            if (notesLine[1].trim()) {
+                userNotes.push(notesLine[1].trim());
+                compileHints.push({ row: i, text: 'Added to the hidden Builder Notes box at the top (only form builders see it)' });
+            } else {
+                compileWarnings.push({ row: i, text: 'Write the note after [notes], e.g. [notes] Supervisor approves Fail items' });
+            }
+            lastFieldComponent = null;
+            settingsTarget = null;
             continue;
         }
 
@@ -1882,6 +1945,7 @@ function compileShorthandUnsafe() {
     settingEntries.forEach(e => applySetting(e.comp, e.setting, e.row, false));
     normalizeChoiceDefaults(rootComponents);
     ensureLabels(rootComponents);
+    if (!builderNotesOff) addBuilderNotes(rootComponents, pages, userNotes, pendingCharts.length > 0);
 
     lastComponents = rootComponents;
     renderOutput();
@@ -2163,6 +2227,8 @@ const quickSnippets = [
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
+    { name: 'notes', desc: 'Note for future form builders (hidden Builder Notes box)', syntax: '[notes] ${1:Note for whoever edits this form later}' },
+    { name: 'nonotes', desc: 'Turn off the hidden Builder Notes box', syntax: '#! no notes' },
     { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio]\n- ${1:Choice 1}\n- ${2:Choice 2}\n${3:Question 1}\n${4:Question 2}\n+++' },
     { name: 'bulknotesif', desc: 'Bulk + notes when picked', syntax: '+++ ![radio] ${1:Notes}?\n- ${2:Choice 1}\n- ${3:Choice 2}\n${4:Question 1}\n${5:Question 2}\n+++' },
     { name: 'bulknotes', desc: 'Bulk + always-on notes', syntax: '+++ ![radio] ${1:Notes}\n- ${2:Choice 1}\n- ${3:Choice 2}\n${4:Question 1}\n${5:Question 2}\n+++' }
@@ -2198,6 +2264,8 @@ const snippetAliases = {
     content: 'instructions, text block',
     print: 'pdf, export',
     allfields: 'summary, review',
+    notes: 'builder notes, comment, memo',
+    nonotes: 'turn off builder notes',
     bulk: 'checklist, questions'
 };
 
@@ -2209,13 +2277,22 @@ shorthand.completers = [{
     triggerCharacters: ['['],
     getCompletions(ed, session, pos, prefix, callback) {
         if (!prefix.startsWith('[')) return callback(null, []);
-        callback(null, quickSnippets.map((s, i) => ({
-            caption: '[' + s.name + (snippetAliases[s.name] ? ' · ' + snippetAliases[s.name] : ''),
+        const main = quickSnippets.map((s, i) => ({
+            caption: '[' + s.name,
             snippet: s.syntax,
             meta: s.desc,
             docText: stripPlaceholders(s.syntax),
             score: 1000 - i
+        }));
+        // Each plain word is its own entry so typing it is an exact match; they sort below the real names
+        const aliases = quickSnippets.flatMap((s, i) => (snippetAliases[s.name] || '').split(',').map(a => a.trim()).filter(Boolean).map(a => ({
+            caption: '[' + a,
+            snippet: s.syntax,
+            meta: '→ [' + s.name + '] ' + s.desc,
+            docText: stripPlaceholders(s.syntax),
+            score: 100 - i
         })));
+        callback(null, main.concat(aliases));
     }
 }];
 initSettings();
