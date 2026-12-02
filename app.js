@@ -1487,6 +1487,59 @@ function buildAllFields(title) {
     return wrapper;
 }
 
+// Quiz: "-* Answer" marks the correct choice, "? text" explains it. After submit, the entry shows the score,
+// each answer, the correct one and the explanation. The answer key lives in the calculated fields below.
+function quizRun(data, K, mode) {
+    var miss = 0, secs = [], rows = [];
+    K.forEach(function (x, i) {
+        var v = data[x.k], ok = v !== undefined && v !== null && v !== '' && String(v) === String(x.a);
+        if (!ok) miss++;
+        if (mode !== 'html') return;
+        var s = secs[x.s] || (secs[x.s] = { right: 0, total: 0 });
+        s.total++; if (ok) s.right++;
+        rows.push({ s: x.s, html: '<div class="mb-3"><b>' + (i + 1) + '. ' + x.q + '</b> ' +
+            (ok ? '<span class="badge badge-success bg-success">Correct</span>' : '<span class="badge badge-danger bg-danger">Missed</span>') +
+            '<br>Your answer: ' + (x.l[v] !== undefined ? x.l[v] : '<i>(no answer)</i>') +
+            (ok ? '' : '<br>Correct answer: <b>' + x.c + '</b>') +
+            (x.e ? '<br><i>' + x.e + '</i>' : '') + '</div>' });
+    });
+    if (mode === 'missed') return miss;
+    var pct = K.length ? Math.round((K.length - miss) / K.length * 100) : 0;
+    if (mode === 'score') return pct;
+    var out = ['<h4>Quiz Results</h4><p class="lead"><b>Score: ' + pct + '%</b> &nbsp; ' + miss + ' missed of ' + K.length + '</p>'];
+    var names = K.names || [];
+    if (names.length > 1) out.push('<p>' + names.map(function (n, j) { var s = secs[j] || { right: 0, total: 0 }; return n + ': ' + s.right + ' of ' + s.total; }).join('<br>') + '</p>');
+    var last = -1;
+    rows.forEach(function (r) {
+        if (names.length > 1 && r.s !== last) { out.push('<hr><h5>' + names[r.s] + '</h5>'); last = r.s; }
+        out.push(r.html);
+    });
+    return out.join('');
+}
+
+function buildQuizResults(items, sectionNames) {
+    const K = items.map(it => {
+        const choices = choicesOf(it.comp);
+        const labelOf = (o) => escapeHtml(String(plainLabel(o.label)));
+        const right = choices.find(o => o.value === it.answer);
+        return { k: it.comp.key, a: it.answer, s: it.section, q: escapeHtml(it.comp.label || ''), c: right ? labelOf(right) : escapeHtml(String(it.answer)),
+            e: escapeHtml(it.explain || ''), l: Object.fromEntries(choices.map(o => [o.value, labelOf(o)])) };
+    });
+    const answers = K.map(x => ({ k: x.k, a: x.a }));
+    const calc = (list, mode, names) => 'var K = ' + JSON.stringify(list) + ';\n' + (names ? 'K.names = ' + JSON.stringify(names) + ';\n' : '') +
+        'value = (' + quizRun.toString() + ')(data, K, ' + JSON.stringify(mode) + ');';
+    const resultsKey = generateSmartKey('quizResults');
+    return [
+        { label: 'Quiz Score %', key: generateSmartKey('quizScore'), type: 'hidden', input: true, tableView: true, clearOnHide: false, calculateValue: calc(answers, 'score') },
+        { label: 'Quiz Missed', key: generateSmartKey('quizMissed'), type: 'hidden', input: true, tableView: true, clearOnHide: false, calculateValue: calc(answers, 'missed') },
+        { label: 'Quiz Results (data)', key: resultsKey, type: 'hidden', input: true, tableView: false, clearOnHide: false,
+            calculateValue: calc(K, 'html', sectionNames.map(escapeHtml)), properties: { quizResults: 'true' } },
+        { label: 'Quiz Results', key: generateSmartKey('quizResultsView'), type: 'content', input: false, tableView: false, refreshOnChange: true,
+            customConditional: 'show = !!(instance && instance.options && instance.options.readOnly);',
+            html: '<div>{{ data.' + resultsKey + ' }}</div>' }
+    ];
+}
+
 const CHART_COLORS = ['primary', 'success', 'info', 'secondary', 'dark', 'warning', 'danger'];
 const chartOf = new WeakMap();
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1636,6 +1689,7 @@ function addBuilderNotes(rootComponents, pages, userNotes, hasCharts) {
         if (choices.some(o => COLOR_LABEL.test(String(o.label)))) found.add('colors');
         if (choices.length && !asIsComps.has(c)) found.add('codes');
         if (c.properties && c.properties.photoPlaceholder === 'true') found.add('photo');
+        if (c.properties && c.properties.quizResults === 'true') found.add('quiz');
         if (c.type === 'editgrid' && c.templates) found.add('widths');
         if (c.calculateValue) found.add('calculated');
         if ((c.conditional && c.conditional.when) || /^\/\/ Shows when /.test(c.customConditional || '')) found.add('showWhen');
@@ -1654,6 +1708,7 @@ function addBuilderNotes(rootComponents, pages, userNotes, hasCharts) {
         widths: '<b>Edit grid column widths:</b> set in the grid\'s Templates (Header and Row): each column\'s width is in the ' + code('var w = {...}') + ' list, in Bootstrap columns (the columns share 10 of 12; the last 2 hold the edit/delete buttons).',
         calculated: '<b>Calculated fields:</b> fields that fill themselves in have their formula under Data &gt; Calculated Value. They update live and are read-only.',
         showWhen: '<b>Show-when fields:</b> some fields only appear after a certain answer. See each field\'s Conditional tab.',
+        quiz: '<b>Quiz:</b> the answer key and explanations live in the Calculated Value of the hidden fields Quiz Score %, Quiz Missed and Quiz Results (data) at the end of the form. If you change a question\'s choices here, update the key there too (or recompile from the shorthand). The score saves with each entry; the Quiz Results box shows only when viewing a submitted entry.',
         charts: '<b>Charts:</b> each chart is an HTML Element that redraws itself from the form data. The fields it charts are listed at the top of its content.'
     };
     const parts = Object.keys(notes).filter(k => found.has(k)).map(k => notes[k]);
@@ -1719,6 +1774,7 @@ function compileShorthandUnsafe() {
     let bulkDef = null;
     let builderNotesOff = false;
     const userNotes = [];
+    const quizItems = [], quizOf = new Map();
     let lastFieldComponent = null;
     let settingsTarget = null;
     const settingEntries = [];
@@ -1913,6 +1969,10 @@ function compileShorthandUnsafe() {
 
         if (inBulkMode && bulkDef) {
             settingTargetTypes[i] = formioTypeOf(bulkDef.type);
+            if (/^-\*/.test(line) || /^\?(\s|$)/.test(line)) {
+                compileWarnings.push({ row: i, text: "Quiz answers (-*) and explanations (?) don't work in a +++ block: write each quiz question on its own" });
+                continue;
+            }
             if (line.startsWith('- ') || line === '-') {
                 const opt = line.substring(2).trim();
                 if (bulkDef.textAreas.length) compileWarnings.push({ row: i, text: 'Put the + line after the choices' });
@@ -2000,6 +2060,40 @@ function compileShorthandUnsafe() {
                     i = blockEnd;
                 }
             }
+        } else if (/^-\*/.test(line) || /^\?(\s|$)/.test(line)) {
+            const q = lastFieldComponent;
+            const isAnswer = line.startsWith('-*');
+            const text = line.replace(/^(-\*|\?)/, '').trim();
+            const quizHome = () => {
+                if (quizOf.has(q)) return quizOf.get(q);
+                const inside = containerStack.find(c => ['editgrid', 'datagrid', 'repeat'].includes(c.type));
+                if (inside) { compileWarnings.push({ row: i, text: `Quiz questions can't be inside a ${inside.type === 'repeat' ? '[repeat]' : 'grid'}: put them in a panel or page` }); return null; }
+                const it = { comp: q, answer: undefined, explain: '', row: i, page: pages.length ? pages[pages.length - 1] : null };
+                quizOf.set(q, it);
+                quizItems.push(it);
+                return it;
+            };
+            if (!q || !['radio', 'select'].includes(q.type)) {
+                compileWarnings.push({ row: i, text: isAnswer ? 'A -* answer goes under a radio or dropdown question, like a - choice' : 'A ? explanation goes right after a quiz question\'s choices' });
+            } else if (isAnswer) {
+                lineComps[i] = q;
+                settingTargetTypes[i] = q.type;
+                if (!text) compileWarnings.push({ row: i, text: 'Empty choice: skipped' });
+                else {
+                    addChoice(q, text, i);
+                    const it = quizHome();
+                    if (it && it.answer !== undefined) compileWarnings.push({ row: i, text: 'This question already has a correct answer (-*): mark only one' });
+                    else if (it) { const list = choicesOf(q); it.answer = list[list.length - 1].value; compileHints.push({ row: i, text: 'Correct answer: the quiz results show it after submit' }); }
+                }
+            } else {
+                lineComps[i] = q;
+                settingTargetTypes[i] = q.type;
+                if (!text) compileWarnings.push({ row: i, text: 'Write the explanation after the ?, e.g. ? Keys must be in double quotes' });
+                else {
+                    const it = quizHome();
+                    if (it) { it.explain = it.explain ? it.explain + ' ' + text : text; compileHints.push({ row: i, text: 'Explanation: shown with this question in the quiz results after submit' }); }
+                }
+            }
         } else if ((line.startsWith('- ') || line === '-') && lastFieldComponent) {
             lineComps[i] = lastFieldComponent;
             settingTargetTypes[i] = lastFieldComponent.type;
@@ -2027,6 +2121,19 @@ function compileShorthandUnsafe() {
         const loose = rootComponents.filter(c => !pages.includes(c));
         if (loose.length) pages[0].components.unshift(...loose);
         rootComponents = pages.slice();
+    }
+    const quiz = quizItems.filter(it => {
+        if (it.answer === undefined) compileWarnings.push({ row: it.row, text: 'No correct answer marked for this quiz question: put * after the dash, e.g. -* Answer' });
+        return it.answer !== undefined;
+    });
+    if (quiz.length) {
+        const sectionPages = [...new Set(quiz.map(it => it.page))];
+        quiz.forEach(it => { it.section = sectionPages.indexOf(it.page); });
+        const results = buildQuizResults(quiz, sectionPages.map(p => (p && p.title) || 'Questions'));
+        const only = rootComponents.length === 1 ? rootComponents[0] : null;
+        if (pages.length) pages[pages.length - 1].components.push(...results);
+        else if (only && ['panel', 'fieldset', 'well'].includes(only.type)) only.components.push(...results);
+        else rootComponents.push(...results);
     }
     resolveFormulas(pendingFormulas, rootComponents);
     resolveCharts(pendingCharts, rootComponents);
@@ -2235,7 +2342,10 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
         ['Show a field only when…', 'Always shown', code('~showWhen: Label = Choice'), code('~showWhen: Condition = Needs Repair')],
         ['Text area under a question', 'None',
             `A ${code('+')} line after the choices adds a text area. ${code('!')} in front: it must be filled in. ${code('if')} and a choice: it appears only when that choice is picked (${code('if Fail, N/A')} for either). In a ${code('+++')} block, every question gets one.`,
-            code('![radio] Is the first aid kit stocked?\n- Pass {green}\n- Fail {red}\n!+ Explain if Fail')]
+            code('![radio] Is the first aid kit stocked?\n- Pass {green}\n- Fail {red}\n!+ Explain if Fail')],
+        ['Quiz', 'Not a quiz',
+            `${code('-*')} marks the correct choice. A ${code('?')} line after the choices explains it. After submit, the entry shows the score, each answer, the correct one and the explanation. Works on radio and dropdown questions, not in ${code('+++')} blocks.`,
+            code('![radio] Which is a valid JSON string?\n- \'hello\'\n-* "hello"\n? JSON strings use double quotes.')]
     ];
     document.getElementById('defaults-pane').innerHTML =
         '<table class="defaults-table"><thead><tr><th>Feature</th><th>Default</th><th>Change it with</th><th>Example</th></tr></thead><tbody>' +
@@ -2307,6 +2417,8 @@ const quickSnippets = [
     { name: 'radioexplain', desc: 'Question with a text area that appears when Fail is picked', syntax: '![radio] ${1:Question}\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ ${2:Explain} if ${3:Fail}' },
     { name: 'radionotes', desc: 'Question with a text area that is always shown', syntax: '![radio] ${1:Question}\n- ${2:Yes}\n- ${3:No}\n+ ${4:Notes}' },
     { name: 'checklistexplain', desc: 'Checklist: each question gets a text area when Fail is picked', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ ${3:Explain} if ${4:Fail}\n+++' },
+    { name: 'quiz', desc: 'Quiz question: -* marks the correct answer, ? explains it', syntax: '![radio] ${1:Question}\n- ${2:Wrong answer}\n-* ${3:Correct answer}\n- ${4:Wrong answer}\n- ${5:Wrong answer}\n? ${6:Why the correct answer is right}' },
+    { name: 'truefalse', desc: 'True/false quiz question', syntax: '![radio] ${1:Statement}\n~inline\n-* True\n- False\n? ${2:Why it is true}' },
     { name: 'select', desc: 'Select Dropdown', syntax: '[select] ${1:Question}\n- ${2:Choice 1}\n- ${3:Choice 2}' },
     { name: 'selectboxes', desc: 'Checkboxes (Multi)', syntax: '[selectboxes] ${1:Question}\n- ${2:Choice 1}\n- ${3:Choice 2}' },
     { name: 'fsworkers', desc: 'Worker select', syntax: '[fsworkers] ${1:Worker}' },
@@ -2350,6 +2462,8 @@ const snippetAliases = {
     radio: 'pick one, options',
     radiocolors: 'colors, buttons, status',
     checklistcolors: 'pass fail, inspection',
+    quiz: 'test, exam, answer key, multiple choice',
+    truefalse: 'true false, t/f',
     radioexplain: 'explain, follow up, if fail, comment box',
     radionotes: 'notes box, comments box',
     checklistexplain: 'checklist explain, inspection explain',
@@ -2428,11 +2542,11 @@ function continueList(ed) {
     const pos = ed.getCursorPosition();
     const line = ed.session.getLine(pos.row);
     if (pos.column !== line.length) return false;
-    if (line.trim() === '-') {
+    if (line.trim() === '-' || line.trim() === '-*') {
         ed.session.replace(new Range(pos.row, 0, pos.row, line.length), '');
         return true;
     }
-    if (!/^\s*- /.test(line)) return false;
+    if (!/^\s*-\*? /.test(line)) return false;
     ed.insert('\n- ');
     return true;
 }
