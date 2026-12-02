@@ -2309,7 +2309,56 @@ window.addEventListener('keydown', (e) => {
 }, true);
 
 const snippetModal = document.getElementById('snippet-modal');
-document.getElementById('btn-help').addEventListener('click', () => snippetModal.classList.remove('hidden'));
+document.getElementById('btn-help').addEventListener('click', () => {
+    snippetModal.classList.remove('hidden');
+    setTimeout(() => snippetSearch.focus(), 50);
+});
+
+// Search box: filters snippet rows, templates and Defaults rows; plain words (dropdown, camera) find their component
+const snippetSearch = document.getElementById('snippet-search');
+function snippetHaystack(el) {
+    const snippet = el.querySelector('[data-snippet]');
+    const text = [el.textContent, snippet && snippet.getAttribute('data-snippet'), snippet && snippet.title].join(' ');
+    const names = [...text.matchAll(/\[(\w+)/g)].map(m => m[1].toLowerCase());
+    if (/(^|\\n|\n)-\*/.test(text)) names.push('quiz', 'truefalse');
+    if (/(^|\\n|\n)!?\+ /.test(text)) names.push('radioexplain', 'radionotes');
+    if (text.includes('+++')) names.push('bulk');
+    if (text.includes('<<<')) names.push('contentblock');
+    if (/\{(green|red|yellow|gray)\}/.test(text)) names.push('radiocolors', 'checklistcolors');
+    const aliases = Object.keys(snippetAliases).filter(k => names.includes(k.toLowerCase())).map(k => snippetAliases[k]);
+    return (text + ' ' + names.join(' ') + ' ' + aliases.join(' ')).toLowerCase();
+}
+function filterSnippets() {
+    const words = snippetSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (el) => { el.dataset.hay = el.dataset.hay || snippetHaystack(el); return words.every(w => el.dataset.hay.includes(w)); };
+    let inSnippets = 0, inDefaults = 0;
+    snippetModal.querySelectorAll('.snippet-category').forEach(cat => {
+        let any = false;
+        cat.querySelectorAll('.snippet-row').forEach(row => { const ok = match(row); row.hidden = !ok; any = any || ok; });
+        cat.hidden = !any;
+        if (any) inSnippets++;
+    });
+    snippetModal.querySelectorAll('.defaults-table tbody tr').forEach(tr => { const ok = match(tr); tr.hidden = !ok; if (ok) inDefaults++; });
+    const shown = inSnippets + inDefaults;
+    // Show the tab that has matches when the current one has none
+    const active = snippetModal.querySelector('.modal-tab.active').dataset.pane;
+    const other = active === 'snippets' ? 'defaults' : 'snippets';
+    if (words.length && !(active === 'snippets' ? inSnippets : inDefaults) && (other === 'snippets' ? inSnippets : inDefaults)) {
+        snippetModal.querySelector(`.modal-tab[data-pane="${other}"]`).click();
+    }
+    let empty = snippetModal.querySelector('.snippet-empty');
+    if (!empty) {
+        empty = document.createElement('p');
+        empty.className = 'snippet-empty';
+        snippetModal.querySelector('.modal-body').prepend(empty);
+    }
+    empty.textContent = shown ? '' : `Nothing matches "${snippetSearch.value.trim()}". Try a plainer word, like dropdown, photo or total.`;
+    empty.hidden = !!shown;
+}
+snippetSearch.addEventListener('input', filterSnippets);
+snippetSearch.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && snippetSearch.value) { e.preventDefault(); e.stopPropagation(); snippetSearch.value = ''; filterSnippets(); }
+});
 document.getElementById('btn-close-modal').addEventListener('click', () => snippetModal.classList.add('hidden'));
 
 snippetModal.addEventListener('click', (e) => {

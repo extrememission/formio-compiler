@@ -153,6 +153,10 @@ button i { margin-right: 5px; }
 .modal-tabs { display: flex; gap: 4px; padding: 0 1.5rem; border-bottom: 1px solid var(--border); }
 .modal-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 10px 14px; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
 .modal-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.snippet-search { margin: 6px 0 6px auto; width: 380px; max-width: 50%; padding: 6px 10px; font: inherit; font-size: 0.85rem; color: var(--text-main); background: var(--input-bg); border: 1px solid var(--border); border-radius: 6px; }
+.snippet-search:focus { outline: none; border-color: var(--accent); }
+.snippet-empty { color: var(--text-muted); padding: 1rem 0; }
+.snippet-row[hidden], .snippet-category[hidden], .defaults-table tr[hidden], .snippet-empty[hidden] { display: none; }
 .modal-body [data-pane][hidden] { display: none; }
 .defaults-pane { overflow-x: auto; }
 .defaults-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; color: var(--text-main); }
