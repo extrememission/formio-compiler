@@ -1253,24 +1253,28 @@ function buildCleanPdfButton(text) {
     };
 }
 
-function diagRun(instance, keys) {
+// deep = true when the Confirm Photo Upload button runs it: adds a report of every place a photo could be
+function diagRun(instance, keys, deep) {
     var root = instance && instance.root;
     if (!root || (instance.options && instance.options.readOnly)) return;
     var st = window.__formioDiagState || (window.__formioDiagState = { picked: [], batch: 0 });
     var dev = root.getComponent(keys.device), con = root.getComponent(keys.connection), pho = root.getComponent(keys.photos);
     if (!dev || !con || !pho) {
-        if (!st.retry) st.retry = setTimeout(function () { st.retry = null; window.__formioDiag(instance, keys); }, 500);
+        if (!st.retry) st.retry = setTimeout(function () { st.retry = null; window.__formioDiag(instance, keys, deep); }, 500);
         return;
     }
-    var size = function (b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; };
+    if (deep) st.deepOn = true;
+    deep = deep || st.deepOn;
+    var size = function (b) { return !b ? '0 KB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; };
     var big = function (b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : size(b); };
 
     if (!st.listening) {
         st.listening = true;
         var note = function (list) {
             var batch = ++st.batch, now = Date.now();
+            if (list && list.length) st.lastPick = now;
             Array.prototype.forEach.call(list || [], function (f) {
-                var rec = { name: f.name, size: f.size, t0: now, batch: batch };
+                var rec = { name: f.name, size: f.size, t0: now, p0: window.performance ? performance.now() : 0, batch: batch };
                 st.picked.push(rec);
                 if (/^image\//.test(f.type) && window.URL && URL.createObjectURL) {
                     var img = new Image(), u = URL.createObjectURL(f);
@@ -1279,6 +1283,7 @@ function diagRun(instance, keys) {
                     img.src = u;
                 }
             });
+            if (list && list.length) setTimeout(function () { window.__formioDiag(instance, keys); }, 2000);
         };
         document.addEventListener('change', function (e) { if (e.target && e.target.type === 'file') note(e.target.files); }, true);
         document.addEventListener('drop', function (e) { if (e.dataTransfer) note(e.dataTransfer.files); }, true);
@@ -1344,13 +1349,43 @@ function diagRun(instance, keys) {
         });
     }
 
-    if (!st.picked.length) return;
-    var list = [];
+    if (!st.picked.length && !deep) return;
+    // Photos are found two ways: Form.io's file shape (name + size), or any field whose value mentions a picked file's name
+    var own = {};
+    own[keys.device] = own[keys.connection] = own[keys.photos] = true;
+    var plain = ['textfield', 'textarea', 'number', 'currency', 'email', 'phoneNumber', 'datetime', 'day', 'time', 'radio', 'select',
+        'selectboxes', 'checkbox', 'signature', 'hidden', 'button', 'content', 'htmlelement', 'file'];
+    var short = function (s) { return String(s).replace(/[?#].*$/, '').slice(0, 90); };
+    var shape = function (v) {
+        if (Array.isArray(v)) return 'list of ' + v.length + (v.length ? ', first: ' + shape(v[0]) : '');
+        if (v && typeof v === 'object') return 'object with ' + Object.keys(v).slice(0, 12).join(', ');
+        if (typeof v === 'string') return 'text "' + short(v) + '"';
+        return typeof v + ' ' + String(v);
+    };
+    var list = [], byName = [], fields = [];
     root.everyComponent(function (c) {
-        var v = c.dataValue;
+        var v = c.dataValue, comp = c.component || {};
+        if (own[comp.key] || v === undefined || v === null || v === '' || v === false) return;
         if (Array.isArray(v) && v.length && v.every(function (x) { return x && typeof x === 'object' && (x.name || x.originalName) && 'size' in x; })) {
             list = list.concat(v);
+            if (deep) fields.push('  ' + (comp.label || comp.key) + ' [' + comp.type + ']: ' + v.length + ' file(s), found');
+            return;
         }
+        var s = '';
+        try { s = typeof v === 'string' ? v : JSON.stringify(v); } catch (err) {}
+        var hit = false;
+        st.picked.forEach(function (p) {
+            if (s && (s.indexOf(p.name) !== -1 || s.indexOf(encodeURIComponent(p.name)) !== -1)) {
+                hit = true;
+                if (!byName.some(function (b) { return b.name === p.name; })) byName.push({ name: p.name, size: p.size });
+            }
+        });
+        if (deep && (hit || plain.indexOf(comp.type) === -1)) {
+            fields.push('  ' + (comp.label || comp.key) + ' [' + comp.type + ']: ' + shape(v) + (hit ? '  <- holds a picked photo' : ''));
+        }
+    });
+    byName.forEach(function (b) {
+        if (!list.some(function (f) { return (f.originalName || f.name) === b.name; })) list.push(b);
     });
     var now = Date.now(), lines = [], total = 0, largest = null, batches = {}, pending = st.picked.slice();
     list.forEach(function (f, i) {
@@ -1374,7 +1409,28 @@ function diagRun(instance, keys) {
     var head = ['Photos:      ' + list.length + ', ' + size(total) + ' in all' + (largest ? ', largest ' + largest.name + ' (' + size(largest.bytes) + ')' : '')];
     if (timedMs > 0) head.push('Upload:      ' + size(timedBytes) + ' in ' + (timedMs / 1000).toFixed(1) + ' s = ' + (timedBytes * 8 / (timedMs / 1000) / 1e6).toFixed(1) + ' Mbps');
     if (pending.length) head.push('Not uploaded: ' + pending.map(function (p) { return p.name; }).join(', ') + ' (failed, removed, or still uploading)');
-    var text = head.concat(lines.length ? [''].concat(lines) : []).join('\n');
+    // Keep looking for up to 2 minutes after a pick, in case the photo field finishes without telling the form
+    if (pending.length && Date.now() - (st.lastPick || 0) < 120000 && !st.poll) {
+        st.poll = setTimeout(function () { st.poll = null; window.__formioDiag(instance, keys); }, 2000);
+    }
+    var deepLines = [];
+    if (deep) {
+        deepLines.push('', 'Confirm Photo Upload, ' + new Date().toLocaleTimeString() + ':');
+        deepLines.push('Picked:       ' + (st.picked.length ? st.picked.map(function (p) { return p.name + ' (' + size(p.size) + ')'; }).join(', ') : 'no photo picked yet'));
+        deepLines.push('Photo fields:' + (fields.length ? '' : ' none found'));
+        deepLines = deepLines.concat(fields);
+        var t0 = st.picked.length ? Math.min.apply(null, st.picked.map(function (p) { return p.p0 || 0; })) : 0;
+        var reqs = [];
+        try { reqs = performance.getEntriesByType('resource').filter(function (e) { return e.startTime >= t0 && /xmlhttprequest|fetch/.test(e.initiatorType); }); } catch (err) {}
+        var slow = reqs.reduce(function (a, e) { return !a || e.duration > a.duration ? e : a; }, null);
+        var host = '';
+        try { host = slow ? new URL(slow.name).host : ''; } catch (err) {}
+        deepLines.push('Requests:     ' + reqs.length + ' since the first pick' + (slow ? ', longest ' + (slow.duration / 1000).toFixed(1) + ' s' + (host ? ' (' + host + ')' : '') : ''));
+        var imgs = root.element ? Array.prototype.filter.call(root.element.querySelectorAll('img'), function (im) { return im.naturalWidth > 0; }) : [];
+        var big = imgs.reduce(function (a, im) { return !a || im.naturalWidth * im.naturalHeight > a.naturalWidth * a.naturalHeight ? im : a; }, null);
+        deepLines.push('Previews:     ' + imgs.length + ' image(s) shown on the form' + (big ? ', largest ' + big.naturalWidth + ' x ' + big.naturalHeight : ''));
+    }
+    var text = head.concat(lines.length ? [''].concat(lines) : [], deepLines).join('\n');
     if (pho.dataValue !== text) pho.setValue(text);
 }
 
@@ -1391,6 +1447,10 @@ function buildDiagnostics(title) {
                 html: '<p>This section records your device, browser and connection details, plus the size and upload time of the photos you add, to help troubleshoot uploads. Nothing else is collected.</p>' },
             { label: 'Test Photos', key: generateSmartKey('diagPhotos'), type: 'file', input: true, tableView: false, multiple: true, image: true,
                 description: 'Add a few typical photos, the way you normally would.' },
+            { label: 'Confirm Photo Upload', key: generateSmartKey('diagConfirm'), type: 'button', action: 'custom', input: true, tableView: false,
+                persistent: false, theme: 'primary', customClass: 'no-print',
+                description: 'Press when your photos look uploaded. It checks every field and adds what it finds to Photo Upload Results.',
+                custom: 'if (window.__formioDiag) window.__formioDiag(instance, ' + JSON.stringify(keys) + ', true);' },
             report('Photo Upload Results', keys.photos, 3),
             report('Device', keys.device, 11),
             report('Connection', keys.connection, 6),
