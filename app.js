@@ -1231,13 +1231,15 @@ function cleanPdfRun(btn) {
         // Rich-text editor font sizes (their styles only load with the editor, which the print does not load)
         '.text-tiny { font-size: .7em; } .text-small { font-size: .85em; } .text-big { font-size: 1.4em; } .text-huge { font-size: 1.8em; } ' +
         (docMode
-            ? '@page { size: portrait; margin: 0.75in; } ' +
+            ? '@page { size: portrait; margin: 0.75in 0.75in 0.25in; } ' +
+              '.clean-doc * { orphans: 1; widows: 1; } ' +
               '.clean-doc .card { border: 0 !important; box-shadow: none !important; background: transparent !important; } ' +
               '.clean-doc .card-header { display: none !important; } .clean-doc .card-body { padding: 0 !important; } ' +
               '.clean-doc .form-control, .clean-doc .formio-editor-read-only-content { border: 0 !important; background: transparent !important; ' +
               'padding: 0 !important; box-shadow: none !important; height: auto !important; min-height: 0 !important; } ' +
               '.clean-doc .control-label--hidden { display: none !important; } .clean-doc .field-required::after { content: none !important; } ' +
-              '.clean-doc .clean-doc-value { white-space: pre-wrap; padding: 0 !important; } '
+              '.clean-doc .clean-doc-value { white-space: pre-wrap; padding: 0 !important; } ' +
+              '.clean-doc .form-group, .clean-doc .card, .clean-doc .card-body { break-inside: auto !important; } '
             : '@page { margin: 0.5in; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } } ');
 
     var frame = document.createElement('iframe');
