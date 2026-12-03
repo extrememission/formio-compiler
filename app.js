@@ -150,6 +150,33 @@ const templates = [
         ].join('\n')
     },
     {
+        name: "Safety Toolbox Talk",
+        shorthand: [
+            '# Safety Toolbox Talk',
+            '[print]',
+            '[copy] AI Prompt: copy it into any AI tool, fill in the [brackets], and change it however you like',
+            '<<<',
+            'Write a 5-minute safety toolbox talk on [TOPIC] for a crew doing [TODAY\'S WORK / SITE CONDITIONS]. Use these five headings, in order:',
+            '',
+            '1. Why It Matters: the real injuries or incidents this prevents.',
+            '2. What You Need to Know: the key facts, warning signs and conditions for today\'s work.',
+            '3. What Workers Can Do: the safe practices, controls and PPE to use.',
+            '4. Let\'s Talk About It: two or three open questions to get the crew talking.',
+            '5. How to Report a Concern: tell them to report to the site safety lead or their foreman, and that they have the right to stop work if something feels unsafe.',
+            '',
+            'Keep each part to 3-4 short sentences in plain spoken language, meant to be read aloud. Do not include phone numbers, website links or sources.',
+            '>>>',
+            '',
+            '[panel] Safety Toolbox Talk',
+            '![textfield] Topic',
+            '~placeholder: "e.g. Ladder Safety"',
+            '![textarea] Talk',
+            '~hideLabel',
+            '~editor: ckeditor',
+            '~placeholder: "Paste or write your talk here. A good talk covers why it matters, what to know, what workers can do, questions for the crew, and how to report a concern."'
+        ].join('\n')
+    },
+    {
         name: "Upload Diagnostics",
         shorthand: "# Upload Diagnostics\n[print]\n[panel] Upload Diagnostics\n![textfield] Company\n![textfield] Your Name\n[diagnostics] Device, Connection & Photo Test\n[textarea] Anything else we should know?\n~placeholder: \"What happens when uploads fail? Which device, where, how often?\""
     }
@@ -682,6 +709,7 @@ function buildComponent(type, label, choicesStr, isRequired, asIs, row) {
     }
 
     if (type === 'print') return buildCleanPdfButton(label || 'Export Clean PDF');
+    if (type === 'copy') return buildCopyBox(label || 'Copy this', choicesStr || '');
     if (type === 'diagnostics') return buildDiagnostics(label || 'Upload Diagnostics');
     if (type === 'allfields') return buildAllFields(label || 'Entry Summary');
 
@@ -1249,6 +1277,33 @@ function buildCleanPdfButton(text) {
                 content: '<div style="text-align:right;"><button type="button" class="btn btn-outline-primary btn-sm js-clean-pdf" ' +
                     'title="Creates a clean, print-ready PDF of this form (charts and signatures included). Choose Save as PDF in the print window.">' +
                     icon + escapeHtml(text) + '</button></div>' }
+        ]
+    };
+}
+
+// [copy] Title + <<< text >>>: a box with the text and a Copy button, shown on screen but never printed
+function buildCopyBox(title, text) {
+    const install = 'if (!window.__formioCopyBox) {\n' +
+        '  window.__formioCopyBox = true;\n' +
+        '  document.addEventListener("click", function (e) {\n' +
+        '    var b = e.target.closest ? e.target.closest(".js-copy-box") : null;\n' +
+        '    if (!b) return;\n' +
+        '    e.preventDefault();\n' +
+        '    var src = b.closest(".copy-box").querySelector(".copy-box-text"), text = src.innerText;\n' +
+        '    var done = function () { b.textContent = "Copied!"; setTimeout(function () { b.textContent = "Copy"; }, 1500); };\n' +
+        '    var fallback = function () { var r = document.createRange(); r.selectNodeContents(src); var s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand("copy"); done(); } catch (err) {} };\n' +
+        '    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback); else fallback();\n' +
+        '  });\n' +
+        '}\nshow = true;';
+    return {
+        label: title, legend: '', key: generateSmartKey('copyBox'), type: 'fieldset', input: false, tableView: false, customClass: 'no-print',
+        components: [
+            { label: 'Copy Box Installer', key: generateSmartKey('copyBoxInstaller'), type: 'hidden',
+                input: true, tableView: false, persistent: false, clearOnHide: false, customConditional: install },
+            { label: title, key: generateSmartKey('copyBoxView'), type: 'content', input: false, tableView: false,
+                html: '<div class="copy-box card card-body bg-light"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;">' +
+                    '<b>' + escapeHtml(title) + '</b><button type="button" class="btn btn-primary btn-sm js-copy-box">Copy</button></div>' +
+                    '<div class="copy-box-text" style="white-space:pre-wrap;font-size:0.9em;">' + escapeHtml(text) + '</div></div>' }
         ]
     };
 }
@@ -2021,16 +2076,20 @@ function compileShorthandUnsafe() {
 
         if (line.match(/^[!@]*\[/)) {
             const def = parseComponentDef(line);
-            // Multi-line HTML: an empty [content] or [html: tag] line, then <<<, the HTML, and >>>
+            // Multi-line blocks: an empty [content] or [html: tag] line (or a [copy] line), then <<<, the text, and >>>
             let blockEnd = -1;
-            if (def && ['content', 'html'].includes(def.type) && !def.label && i + 1 < lines.length && lines[i + 1].trim() === '<<<') {
+            const isCopy = def && def.type === 'copy';
+            if (def && ((['content', 'html'].includes(def.type) && !def.label) || isCopy) && i + 1 < lines.length && lines[i + 1].trim() === '<<<') {
                 for (let j = i + 2; j < lines.length; j++) if (lines[j].trim() === '>>>') { blockEnd = j; break; }
                 if (blockEnd === -1) {
-                    compileWarnings.push({ row: i + 1, text: 'This HTML block has no closing >>> line: add >>> on its own line after the HTML' });
+                    compileWarnings.push({ row: i + 1, text: `This ${isCopy ? 'text' : 'HTML'} block has no closing >>> line: add >>> on its own line after it` });
                 } else {
-                    def.label = lines.slice(i + 2, blockEnd).map(l => l.replace(/\r$/, '')).join('\n').trim();
-                    if (!def.label) compileWarnings.push({ row: i + 1, text: 'Empty HTML block: put the HTML between <<< and >>>' });
+                    const text = lines.slice(i + 2, blockEnd).map(l => l.replace(/\r$/, '')).join('\n').trim();
+                    if (isCopy) def.choices = text; else def.label = text;
+                    if (!text) compileWarnings.push({ row: i + 1, text: `Empty block: put the ${isCopy ? 'text to copy' : 'HTML'} between <<< and >>>` });
                 }
+            } else if (isCopy && !def.choices) {
+                compileWarnings.push({ row: i, text: 'Put the text to copy on the lines below, between a <<< line and a >>> line' });
             }
             if (def) {
                 flagUnusedAsIs(def, i);
@@ -2146,6 +2205,12 @@ function compileShorthandUnsafe() {
     resolveCharts(pendingCharts, rootComponents);
     resolveShowWhen(pendingShowWhen, rootComponents);
     settingEntries.forEach(e => applySetting(e.comp, e.setting, e.row, false));
+    // Rich-text editors ignore Form.io's placeholder; hand it to the editor itself
+    settingEntries.forEach(({ comp }) => {
+        if (comp.type === 'textarea' && ['ckeditor', 'quill'].includes(comp.editor) && comp.placeholder && !(comp.wysiwyg && comp.wysiwyg.placeholder)) {
+            comp.wysiwyg = Object.assign({}, comp.wysiwyg, { placeholder: comp.placeholder });
+        }
+    });
     normalizeChoiceDefaults(rootComponents);
     ensureLabels(rootComponents);
 
@@ -2477,7 +2542,10 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
                 '[html: h2] Before You Start\n[content] <p>Check the area is clear before starting.</p>'],
             ['How do I paste HTML from TinyMCE or another editor?',
                 'Put `[content]` on its own line, then `<<<`, paste the HTML, and end with `>>>`. Everything in between stays HTML, blank lines included. `[html: div]` works the same way.',
-                '[content]\n<<<\n<p>Paste HTML here</p>\n>>>']
+                '[content]\n<<<\n<p>Paste HTML here</p>\n>>>'],
+            ['How do I give people text to copy, like an AI prompt?',
+                'Put `[copy]` and a title on its own line, then `<<<`, the text, and `>>>`. The form shows the text in a box with a Copy button. The box never appears on the printed copy.',
+                '[copy] AI Prompt\n<<<\nWrite a 5-minute safety talk on [TOPIC].\n>>>']
         ]],
         ['PDF, printing and summaries', [
             ['How do I make a fillable PDF?',
@@ -2587,6 +2655,7 @@ const quickSnippets = [
     { name: 'content', desc: 'HTML Content', syntax: '[content] ${1:<p>Content</p>}' },
     { name: 'contentblock', desc: 'HTML Content, multi-line (paste HTML between <<< and >>>)', syntax: '[content]\n<<<\n${1:<p>Paste HTML here</p>}\n>>>' },
     { name: 'htmlblock', desc: 'HTML Element, multi-line (paste HTML between <<< and >>>)', syntax: '[html: ${1:div}]\n<<<\n${2:<p>Paste HTML here</p>}\n>>>' },
+    { name: 'copy', desc: 'Text with a Copy button, like an AI prompt (on screen, never printed)', syntax: '[copy] ${1:AI Prompt}\n<<<\n${2:Text people should copy}\n>>>' },
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
@@ -2628,6 +2697,7 @@ const snippetAliases = {
     content: 'instructions, text block',
     contentblock: 'paste html, tinymce, multi-line',
     htmlblock: 'html block',
+    copy: 'ai prompt, prompt, copy text, clipboard',
     print: 'pdf, export',
     allfields: 'summary, review',
     bulk: 'checklist, questions'
