@@ -153,23 +153,11 @@ const templates = [
         name: "Safety Toolbox Talk",
         shorthand: [
             '# Safety Toolbox Talk',
-            '[print]',
-            '[copy] AI Prompt: copy it into any AI tool, fill in the [brackets], and change it however you like',
-            '<<<',
-            'Write a 5-minute safety toolbox talk on [TOPIC] for a crew doing [TODAY\'S WORK / SITE CONDITIONS]. Use these five headings, in order:',
-            '',
-            '1. Why It Matters: the real injuries or incidents this prevents.',
-            '2. What You Need to Know: the key facts, warning signs and conditions for today\'s work.',
-            '3. What Workers Can Do: the safe practices, controls and PPE to use.',
-            '4. Let\'s Talk About It: two or three open questions to get the crew talking.',
-            '5. How to Report a Concern: tell them to report to the site safety lead or their foreman, and that they have the right to stop work if something feels unsafe.',
-            '',
-            'Keep each part to 3-4 short sentences in plain spoken language, meant to be read aloud. Do not include phone numbers, website links or sources.',
-            '>>>',
-            '',
-            '[panel] Safety Toolbox Talk',
-            '![textfield] Topic',
-            '~placeholder: "e.g. Ladder Safety"',
+            '[print: document]',
+            '![textfield] Title',
+            '~hideLabel',
+            '~placeholder: "Title, e.g. Ladder Safety"',
+            '~attributes: {"style": "font-size: 3rem; font-weight: 700; height: auto; padding: 4px 12px;"}',
             '![textarea] Talk',
             '~hideLabel',
             '~editor: ckeditor',
@@ -708,7 +696,11 @@ function buildComponent(type, label, choicesStr, isRequired, asIs, row) {
         return table;
     }
 
-    if (type === 'print') return buildCleanPdfButton(label || 'Export Clean PDF');
+    if (type === 'print') {
+        const mode = (choicesStr || '').trim().toLowerCase();
+        if (mode && mode !== 'document') compileWarnings.push({ row, text: `Unknown print style "${choicesStr}": use [print] or [print: document]` });
+        return buildCleanPdfButton(label || 'Export Clean PDF', mode === 'document' ? 'document' : '');
+    }
     if (type === 'copy') return buildCopyBox(label || 'Copy this', choicesStr || '');
     if (type === 'diagnostics') return buildDiagnostics(label || 'Upload Diagnostics');
     if (type === 'allfields') return buildAllFields(label || 'Entry Summary');
@@ -1181,9 +1173,11 @@ function resolveFormulas(pending, rootComponents) {
     });
 }
 
+// [print: document] prints only the content, like a document: no boxes, stars, panel bars, header or page numbers
 function cleanPdfRun(btn) {
     var root = btn.closest('.formio-form') || btn.closest('form') || document.body;
     var clone = root.cloneNode(true);
+    var docMode = btn.getAttribute('data-mode') === 'document', firstValue = '';
 
     var src = root.querySelectorAll('input, textarea, select'), dst = clone.querySelectorAll('input, textarea, select');
     for (var i = 0; i < src.length && i < dst.length; i++) {
@@ -1194,9 +1188,16 @@ function cleanPdfRun(btn) {
             for (var j = 0; j < s.options.length; j++) if (s.options[j].selected && d.options[j]) d.options[j].setAttribute('selected', 'selected');
         } else if (s.tagName === 'TEXTAREA') {
             var box = document.createElement('div');
-            box.className = 'form-control clean-pdf-text';
+            box.className = docMode ? 'clean-doc-value' : 'form-control clean-pdf-text';
             box.textContent = s.value;
             d.parentNode.replaceChild(box, d);
+        } else if (docMode && s.type !== 'hidden') {
+            var val = document.createElement('div');
+            val.className = 'clean-doc-value';
+            if (s.getAttribute('style')) val.setAttribute('style', s.getAttribute('style'));
+            val.textContent = s.value;
+            d.parentNode.replaceChild(val, d);
+            if (!firstValue && s.value.trim()) firstValue = s.value.trim();
         } else {
             d.setAttribute('value', s.value);
         }
@@ -1215,7 +1216,7 @@ function cleanPdfRun(btn) {
     clone.querySelectorAll('button, .no-print, .formio-errors, .invalid-feedback, .choices__button, .signature-pad-refresh').forEach(function (el) { el.remove(); });
 
     var heading = root.querySelector('.card-title, legend, h1, h2, h3');
-    var title = ((heading && heading.textContent) || document.title || 'Form').trim().replace(/\s+/g, ' ');
+    var title = ((docMode && firstValue) || (heading && heading.textContent) || document.title || 'Form').trim().replace(/\s+/g, ' ');
     var now = new Date();
     var stamp = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     var pdfName = (title + ' - ' + stamp).replace(/[\\/:*?"<>|]+/g, '-');
@@ -1227,7 +1228,17 @@ function cleanPdfRun(btn) {
         '.clean-pdf-text { height: auto; min-height: 38px; white-space: pre-wrap; } ' +
         '.form-group { break-inside: avoid; } ' +
         '* { -webkit-print-color-adjust: exact; print-color-adjust: exact; } ' +
-        '@page { margin: 0.5in; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } } ';
+        // Rich-text editor font sizes (their styles only load with the editor, which the print does not load)
+        '.text-tiny { font-size: .7em; } .text-small { font-size: .85em; } .text-big { font-size: 1.4em; } .text-huge { font-size: 1.8em; } ' +
+        (docMode
+            ? '@page { size: portrait; margin: 0.75in; } ' +
+              '.clean-doc .card { border: 0 !important; box-shadow: none !important; background: transparent !important; } ' +
+              '.clean-doc .card-header { display: none !important; } .clean-doc .card-body { padding: 0 !important; } ' +
+              '.clean-doc .form-control, .clean-doc .formio-editor-read-only-content { border: 0 !important; background: transparent !important; ' +
+              'padding: 0 !important; box-shadow: none !important; height: auto !important; min-height: 0 !important; } ' +
+              '.clean-doc .control-label--hidden { display: none !important; } .clean-doc .field-required::after { content: none !important; } ' +
+              '.clean-doc .clean-doc-value { white-space: pre-wrap; padding: 0 !important; } '
+            : '@page { margin: 0.5in; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } } ');
 
     var frame = document.createElement('iframe');
     frame.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0; visibility: hidden;';
@@ -1235,8 +1246,9 @@ function cleanPdfRun(btn) {
     var doc = frame.contentDocument;
     doc.open();
     doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(pdfName) + '</title>' + styles +
-        '<style>' + css + '</style></head><body class="clean-pdf"><div class="clean-pdf-header"><strong>' + esc(title) +
-        '</strong><span>Printed ' + esc(now.toLocaleString()) + '</span></div></body></html>');
+        '<style>' + css + '</style></head><body class="clean-pdf' + (docMode ? ' clean-doc' : '') + '">' +
+        (docMode ? '' : '<div class="clean-pdf-header"><strong>' + esc(title) + '</strong><span>Printed ' + esc(now.toLocaleString()) + '</span></div>') +
+        '</body></html>');
     doc.close();
     doc.body.appendChild(doc.importNode(clone, true));
 
@@ -1256,7 +1268,7 @@ function cleanPdfRun(btn) {
     setTimeout(go, 3000);
 }
 
-function buildCleanPdfButton(text) {
+function buildCleanPdfButton(text, mode) {
     const icon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:6px;" aria-hidden="true">' +
         '<path d="M4 0h5.5L14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2zm5 1.5V5h3.5L9 1.5zM5 8h6v1H5V8zm0 2h6v1H5v-1zm0 2h4v1H5v-1z"/></svg>';
     const install = 'if (!window.__formioCleanPdf) {\n' +
@@ -1275,6 +1287,7 @@ function buildCleanPdfButton(text) {
             { label: text, key: generateSmartKey('cleanPdfButton'), type: 'htmlelement', tag: 'div', input: false, tableView: false,
                 customConditional: 'show = !!(instance && instance.options && instance.options.readOnly);',
                 content: '<div style="text-align:right;"><button type="button" class="btn btn-outline-primary btn-sm js-clean-pdf" ' +
+                    (mode ? 'data-mode="' + mode + '" ' : '') +
                     'title="Creates a clean, print-ready PDF of this form (charts and signatures included). Choose Save as PDF in the print window.">' +
                     icon + escapeHtml(text) + '</button></div>' }
         ]
@@ -2552,7 +2565,7 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
                 `Put \`#! pdf\` under the title. The Preview then shows the PDF, and the PDF button above the JSON downloads it. \`#! pdf long\` makes one long page for tablets, and \`#! pdf phone\` one long page sized for phones. Row lists get ${PDF_GRID_ROWS} blank rows; \`~rows: 10\` under one changes that.`,
                 '# Daily Site Inspection\n#! pdf'],
             ['How do I let people print a clean copy?',
-                'Put `[print]` on the first line. Submitted entries then show a button that makes a clean, print-ready PDF of the form.',
+                'Put `[print]` on the first line. Submitted entries then show a button that makes a clean, print-ready PDF of the form. Use `[print: document]` to print only the content, like a document: no boxes, gray backgrounds, required marks, header or page numbers, on a portrait page.',
                 '[print]'],
             ['How do I show a summary of the answers?',
                 '`[allfields]` adds a formatted summary of every answered field, saved with the entry. Add `~showBlanks` under it to list unanswered fields too.',
@@ -2657,6 +2670,7 @@ const quickSnippets = [
     { name: 'htmlblock', desc: 'HTML Element, multi-line (paste HTML between <<< and >>>)', syntax: '[html: ${1:div}]\n<<<\n${2:<p>Paste HTML here</p>}\n>>>' },
     { name: 'copy', desc: 'Text with a Copy button, like an AI prompt (on screen, never printed)', syntax: '[copy] ${1:AI Prompt}\n<<<\n${2:Text people should copy}\n>>>' },
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
+    { name: 'printdocument', desc: 'Clean PDF of the content only, like a document (portrait)', syntax: '[print: document]' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
     { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n- ${3:Choice 1}\n- ${4:Choice 2}\n+++' }
