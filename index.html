@@ -81,10 +81,10 @@
             </div>
             <div class="modal-tabs">
                 <button class="modal-tab active" data-pane="snippets">Snippets</button>
-                <button class="modal-tab" data-pane="defaults">Defaults</button>
-                <input type="search" id="snippet-search" class="snippet-search" placeholder="Search snippets and defaults (e.g. dropdown, camera, pass fail)" autocomplete="off" spellcheck="false">
+                <button class="modal-tab" data-pane="help">Help</button>
+                <input type="search" id="snippet-search" class="snippet-search" placeholder="Search snippets and help (e.g. required, dropdown, pdf)" autocomplete="off" spellcheck="false">
             </div>
-            <div class="modal-body"><div id="defaults-pane" class="defaults-pane" data-pane="defaults" hidden></div><div class="snippet-columns" data-pane="snippets">
+            <div class="modal-body"><div id="help-pane" class="help-pane" data-pane="help" hidden></div><div class="snippet-columns" data-pane="snippets">
                 
                 <div class="snippet-category">
                     <h3>🧱 Layout & Containers</h3>
@@ -153,8 +153,6 @@
                     <div class="snippet-row"><code>[radio] Values = labels<br/>- Day Shift</code> <button class="btn-insert" data-snippet="[radio] Shift\n- Day Shift\n- Night Shift\n">Insert</button></div>
                     <div class="snippet-row"><code>[print] Export Clean PDF</code> <button class="btn-insert" title="A button that prints only the form as a clean PDF (put it on the first line)" data-snippet="[print]\n">Insert</button></div>
                     <div class="snippet-row"><code>[diagnostics] Upload Diagnostics</code> <button class="btn-insert" title="A test photo upload plus device, connection and upload-speed reports that fill themselves in" data-snippet="[diagnostics] Upload Diagnostics\n">Insert</button></div>
-                    <div class="snippet-row"><code>[notes] Note for builders</code> <button class="btn-insert" title="Adds your note to the hidden BUILDER NOTES box at the top of the form: only people editing the form in the builder see it" data-snippet="[notes] Note for whoever edits this form later\n">Insert</button></div>
-                    <div class="snippet-row"><code>#! no notes</code> <button class="btn-insert" title="Turns off the hidden BUILDER NOTES box (e.g. when compiling a piece to paste into an existing form)" data-snippet="#! no notes\n">Insert</button></div>
                     <div class="snippet-row"><code>[allfields] Entry Summary</code> <button class="btn-insert" title="A formatted summary of every answered field, saved in the entry (add ~showBlanks to list unanswered ones)" data-snippet="[allfields] Entry Summary\n">Insert</button></div>
                     <div class="snippet-row">
                         <code>+++ ![radio] Question 1<br/>Question 2<br/>- Choice 1</code>

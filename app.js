@@ -1593,7 +1593,7 @@ function buildQuizResults(items, sectionNames) {
         { label: 'Quiz Score %', key: generateSmartKey('quizScore'), type: 'hidden', input: true, tableView: true, clearOnHide: false, calculateValue: calc(answers, 'score') },
         { label: 'Quiz Missed', key: generateSmartKey('quizMissed'), type: 'hidden', input: true, tableView: true, clearOnHide: false, calculateValue: calc(answers, 'missed') },
         { label: 'Quiz Results (data)', key: resultsKey, type: 'hidden', input: true, tableView: false, clearOnHide: false,
-            calculateValue: calc(K, 'html', sectionNames.map(escapeHtml)), properties: { quizResults: 'true' } },
+            calculateValue: calc(K, 'html', sectionNames.map(escapeHtml)) },
         { label: 'Quiz Results', key: generateSmartKey('quizResultsView'), type: 'content', input: false, tableView: false, refreshOnChange: true,
             customConditional: 'show = !!(instance && instance.options && instance.options.readOnly);',
             html: '<div>{{ data.' + resultsKey + ' }}</div>' }
@@ -1740,50 +1740,6 @@ function normalizeChoiceDefaults(list) {
     });
 }
 
-// A hidden Content box at the top that explains this form's special setups to whoever edits it later in the builder
-function addBuilderNotes(rootComponents, pages, userNotes, hasCharts) {
-    const found = new Set();
-    const walk = (list) => (list || []).forEach(c => {
-        if (!c) return;
-        const choices = ['radio', 'select', 'selectboxes'].includes(c.type) ? choicesOf(c) : [];
-        if (choices.some(o => COLOR_LABEL.test(String(o.label)))) found.add('colors');
-        if (choices.length && !asIsComps.has(c)) found.add('codes');
-        if (c.properties && c.properties.photoPlaceholder === 'true') found.add('photo');
-        if (c.properties && c.properties.quizResults === 'true') found.add('quiz');
-        if (c.type === 'editgrid' && c.templates) found.add('widths');
-        if (c.calculateValue) found.add('calculated');
-        if ((c.conditional && c.conditional.when) || /^\/\/ Shows when /.test(c.customConditional || '')) found.add('showWhen');
-        childListsOf(c).forEach(walk);
-    });
-    walk(rootComponents);
-    if (hasCharts) found.add('charts');
-    if (!found.size && !userNotes.length) return;
-
-    const code = (s) => '<code>' + escapeHtml(s) + '</code>';
-    const colorList = Object.entries(CHOICE_COLORS).map(([word, cls]) => `${code('btn-' + cls)} ${word}`).join(', ');
-    const notes = {
-        colors: `<b>Colored choices:</b> a choice's label is a colored button, for example ${code('<span class="btn btn-danger btn-sm">Fail</span>')} with the value ${code('Fail')}. To add one, copy an existing choice and change the text and the color class: ${colorList}. Keep the value as the plain text.`,
-        codes: '<b>Choice values:</b> some questions save generated codes (like ' + code('dayShift_k3x9') + ') instead of the label text. See the Data tab of those questions.',
-        photo: '<b>Photo placeholders:</b> each yellow PHOTO PLACEHOLDER box stands in for a photo field. Replace it with your platform\'s photo component (make it required if the box says so), then delete the box.',
-        widths: '<b>Edit grid column widths:</b> set in the grid\'s Templates (Header and Row): each column\'s width is in the ' + code('var w = {...}') + ' list, in Bootstrap columns (the columns share 10 of 12; the last 2 hold the edit/delete buttons).',
-        calculated: '<b>Calculated fields:</b> fields that fill themselves in have their formula under Data &gt; Calculated Value. They update live and are read-only.',
-        showWhen: '<b>Show-when fields:</b> some fields only appear after a certain answer. See each field\'s Conditional tab.',
-        quiz: '<b>Quiz:</b> the answer key and explanations live in the Calculated Value of the hidden fields Quiz Score %, Quiz Missed and Quiz Results (data) at the end of the form. If you change a question\'s choices here, update the key there too (or recompile from the shorthand). The score saves with each entry; the Quiz Results box shows only when viewing a submitted entry.',
-        charts: '<b>Charts:</b> each chart is an HTML Element that redraws itself from the form data. The fields it charts are listed at the top of its content.'
-    };
-    const parts = Object.keys(notes).filter(k => found.has(k)).map(k => notes[k]);
-    if (userNotes.length) parts.push('<b>Notes:</b><br>' + userNotes.map(escapeHtml).join('<br>'));
-    const box = {
-        label: 'BUILDER NOTES', key: generateSmartKey('builderNotes'), type: 'content', input: false, tableView: false, hidden: true,
-        html: '<div class="alert alert-info"><b><i class="fa fa-sticky-note"></i> BUILDER NOTES</b> (hidden from people filling out the form)<br><br>' + parts.join('<br><br>') + '</div>'
-    };
-
-    const only = rootComponents.length === 1 ? rootComponents[0] : null;
-    if (pages.length) pages[0].components.unshift(box);
-    else if (only && ['panel', 'fieldset', 'well'].includes(only.type)) only.components.unshift(box);
-    else rootComponents.unshift(box);
-}
-
 const DEFAULT_LABELS = { content: 'Content', htmlelement: 'HTML' };
 function ensureLabels(list) {
     (list || []).forEach(c => {
@@ -1832,8 +1788,6 @@ function compileShorthandUnsafe() {
     let containerStack = [];
     let inBulkMode = false;
     let bulkDef = null;
-    let builderNotesOff = false;
-    const userNotes = [];
     const quizItems = [], quizOf = new Map();
     let lastFieldComponent = null;
     let settingsTarget = null;
@@ -1917,8 +1871,7 @@ function compileShorthandUnsafe() {
         }
 
         if (/^#!\s*no\s*notes\s*$/i.test(line)) {
-            builderNotesOff = true;
-            compileHints.push({ row: i, text: 'No hidden Builder Notes box will be added' });
+            compileWarnings.push({ row: i, text: 'Builder Notes were removed from the app, so this line does nothing: delete it' });
             continue;
         }
 
@@ -1936,14 +1889,8 @@ function compileShorthandUnsafe() {
             continue;
         }
 
-        const notesLine = line.match(/^[!@]*\[notes\]\s*(.*)$/i);
-        if (notesLine) {
-            if (notesLine[1].trim()) {
-                userNotes.push(notesLine[1].trim());
-                compileHints.push({ row: i, text: 'Added to the hidden Builder Notes box at the top (only form builders see it)' });
-            } else {
-                compileWarnings.push({ row: i, text: 'Write the note after [notes], e.g. [notes] Supervisor approves Fail items' });
-            }
+        if (/^[!@]*\[notes\]/i.test(line)) {
+            compileWarnings.push({ row: i, text: 'Builder Notes were removed from the app, so this line does nothing: delete it' });
             lastFieldComponent = null;
             settingsTarget = null;
             continue;
@@ -2201,7 +2148,6 @@ function compileShorthandUnsafe() {
     settingEntries.forEach(e => applySetting(e.comp, e.setting, e.row, false));
     normalizeChoiceDefaults(rootComponents);
     ensureLabels(rootComponents);
-    if (!builderNotesOff) addBuilderNotes(rootComponents, pages, userNotes, pendingCharts.length > 0);
 
     lastComponents = rootComponents;
     renderOutput();
@@ -2391,19 +2337,19 @@ function snippetHaystack(el) {
 function filterSnippets() {
     const words = snippetSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
     const match = (el) => { el.dataset.hay = el.dataset.hay || snippetHaystack(el); return words.every(w => el.dataset.hay.includes(w)); };
-    let inSnippets = 0, inDefaults = 0;
-    snippetModal.querySelectorAll('.snippet-category').forEach(cat => {
-        let any = false;
-        cat.querySelectorAll('.snippet-row').forEach(row => { const ok = match(row); row.hidden = !ok; any = any || ok; });
-        cat.hidden = !any;
-        if (any) inSnippets++;
+    const found = { snippets: 0, help: 0 };
+    [['snippets', '.snippet-category', '.snippet-row'], ['help', '.help-group', '.help-entry']].forEach(([pane, groupSel, itemSel]) => {
+        snippetModal.querySelectorAll(groupSel).forEach(group => {
+            let any = false;
+            group.querySelectorAll(itemSel).forEach(item => { const ok = match(item); item.hidden = !ok; if (ok) { any = true; found[pane]++; } });
+            group.hidden = !any;
+        });
     });
-    snippetModal.querySelectorAll('.defaults-table tbody tr').forEach(tr => { const ok = match(tr); tr.hidden = !ok; if (ok) inDefaults++; });
-    const shown = inSnippets + inDefaults;
+    const shown = found.snippets + found.help;
     // Show the tab that has matches when the current one has none
     const active = snippetModal.querySelector('.modal-tab.active').dataset.pane;
-    const other = active === 'snippets' ? 'defaults' : 'snippets';
-    if (words.length && !(active === 'snippets' ? inSnippets : inDefaults) && (other === 'snippets' ? inSnippets : inDefaults)) {
+    const other = active === 'snippets' ? 'help' : 'snippets';
+    if (words.length && !found[active] && found[other]) {
         snippetModal.querySelector(`.modal-tab[data-pane="${other}"]`).click();
     }
     let empty = snippetModal.querySelector('.snippet-empty');
@@ -2434,32 +2380,131 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
     });
 });
 
-// Defaults chart: values come from the compiler's own constants so it can't drift
-(function buildDefaultsChart() {
-    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const code = (s) => '<code>' + esc(s).replace(/\n/g, '<br>') + '</code>';
+// Help tab: "How do I...?" answers in plain words, each with an example to insert.
+// Numbers come from the compiler's own constants so the answers can't drift from what the app does.
+(function buildHelp() {
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const md = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
     const w = WIDTH_WEIGHTS;
-    const rows = [
-        ['Choice values (what gets saved)', 'The label text: ' + code('Day Shift'), code('@') + ' saves a generated code instead', code('@[radio] Shift')],
-        ['Choices in a row', 'One per line', code('~inline') + ' under the question', code('[radio] Shift\n~inline')],
-        ['Colored choices', 'Plain text', code('{color}') + ' after a radio or checkbox choice: ' + Object.keys(CHOICE_COLORS).join(', '), code('- Good {green}')],
-        ['Edit grid column widths', `Equal (normal = ${w.normal})`, `${code('(s)')} = ${w.s}, ${code('(l)')} = ${w.l}, ${code('(xl)')} = ${w.xl} after a column name`, code('[editgrid: Date(s), Task(xl), Hours]')],
-        ['Edit grid first row', 'Closed until "Add Another"', code('~openWhenEmpty'), code('[editgrid: Name, Phone] Contacts\n~openWhenEmpty')],
-        ['PDF table rows', `${PDF_GRID_ROWS} blank rows`, code('~rows: N') + ' (1–200) under a grid', code('~rows: 10')],
-        ['PDF page style', 'Letter pages', `A ${code('#! pdf')} line: ${code('long')} = one long page, ${code('phone')} = one long phone-width page`, code('#! pdf phone')],
-        ['Repeat copies', String(REPEAT_COPIES), code('[repeat: N]'), code('[repeat: 2] Defect')],
-        ['Show a field only when…', 'Always shown', code('~showWhen: Label = Choice'), code('~showWhen: Condition = Needs Repair')],
-        ['Text area under a question', 'None',
-            `A ${code('+')} line after the choices adds a text area. ${code('!')} in front: it must be filled in. ${code('if')} and a choice: it appears only when that choice is picked (${code('if Fail, N/A')} for either). In a ${code('+++')} block, every question gets one.`,
-            code('![radio] Is the first aid kit stocked?\n- Pass {green}\n- Fail {red}\n!+ Explain if Fail')],
-        ['Quiz', 'Not a quiz',
-            `${code('-*')} marks the correct choice. A ${code('?')} line after the choices explains it. After submit, the entry shows the score, each answer, the correct one and the explanation. Works on radio and dropdown questions, not in ${code('+++')} blocks.`,
-            code('![radio] Which is a valid JSON string?\n- \'hello\'\n-* "hello"\n? JSON strings use double quotes.')]
+    const colors = Object.keys(CHOICE_COLORS).join(', ');
+    const groups = [
+        ['Getting started', [
+            ['How do I add a field?',
+                'Type `[` on a new line and pick from the list, or use Insert on the Snippets tab. Each line becomes one field, and the JSON and Preview update as you type. You can also type plain words after `[`, like `[dropdown` or `[camera`.',
+                '[textfield] Your Name'],
+            ['How do I give the form a title?',
+                'Put `#`, a space and the title on the first line. It titles the fillable PDF and names the files you save or download. It does not add a field to the form.',
+                '# Daily Site Inspection'],
+            ['How do I get my form into Form.io?',
+                'Press Copy above the JSON. With Wrapper unchecked, paste it between the brackets of an empty "components": [ ] in the form\'s JSON. With Wrapper checked, you get one component to paste over a component\'s JSON in the builder. Changes only go one way, from here to Form.io, so keep your shorthand file and copy again after each change.'],
+            ['How do I save my work?',
+                'Ctrl+S saves the shorthand as a .txt file and Ctrl+O opens one. This browser also remembers what you were working on last.'],
+            ['What do the marks in the left margin mean?',
+                'A warning triangle means something on that line needs fixing; hover over it to read what. An ⓘ explains what the line does. If a red notice about quotes appears above the editor, click it to replace curly quotes and dashes pasted from Word or a PDF, which Form.io garbles.']
+        ]],
+        ['Questions and answers', [
+            ['How do I make a question required?',
+                'Put `!` in front of it. The form will not submit until it is answered.',
+                '![textfield] Your Name'],
+            ['How do I add a question with choices?',
+                'Use `[radio]` for buttons where one answer is picked, `[select]` for a dropdown, or `[selectboxes]` for a list where several can be ticked. Put each choice on its own line starting with `- `. Short lists can go on one line instead, like `[radio: Yes, No]`.',
+                '![radio] Shift\n- Day\n- Night'],
+            ['How do I put the choices side by side?',
+                'Add `~inline` under the question. Without it, choices stack one per line.',
+                '![radio] Shift\n~inline\n- Day\n- Night'],
+            ['How do I color the choices?',
+                'Add a color in curly braces after a choice: ' + colors + '. Each choice shows as a colored button. Colors work on radio and checkbox-list choices.',
+                '![radio] Overall Condition\n~inline\n- Good {green}\n- Needs Repair {yellow}\n- Out of Service {red}'],
+            ['What gets saved when someone picks a choice?',
+                'The choice text, exactly as written, for example "Day". If you put `@` in front of the question, it saves a generated code (like dayShift_k3x9) instead, which stays the same even if someone later rewords the choice in the builder.',
+                '@[radio] Shift\n- Day\n- Night'],
+            ['How do I add a text box under a question?',
+                'Add a `+` line after the choices. `+ Notes` adds a box that is always shown and optional. A `!` in front makes it required. Adding `if` and a choice makes it appear only when that choice is picked; `if Fail, N/A` works for either.',
+                '![radio] Is the first aid kit stocked?\n~inline\n- Pass {green}\n- Fail {red}\n- N/A {gray}\n!+ Explain if Fail'],
+            ['How do I show a field only after a certain answer?',
+                'Under that field, add `~showWhen:` followed by the question, `=` and the answer. The question must match another field\'s label exactly, and no other field may use that label. With `!`, the field is required only while it shows.',
+                '![radio] Overall Condition\n- Good\n- Needs Repair\n![textarea] What needs repair?\n~showWhen: Overall Condition = Needs Repair'],
+            ['How do I ask many questions with the same choices?',
+                'Start a block with `+++` and the type, and put the first question after it. Put the other questions on the lines below, then the choices, and close the block with another `+++`. Settings (`~` lines) and text boxes (`+` lines) apply to every question in the block.',
+                '+++ ![radio] Are guardrails in place?\nIs the area barricaded?\n~inline\n- Pass {green}\n- Fail {red}\n!+ Explain if Fail\n+++'],
+            ['How do I make a quiz?',
+                'Write each question as a radio or dropdown, and mark the correct choice with `-*` instead of `- `. Add a `?` line after the choices to explain the answer. After someone submits, their entry shows the score, each answer, the correct one and the explanation. With `===` pages, they also get a score for each page. Quiz questions cannot go in a `+++` block.',
+                '![radio] Which is a valid JSON string?\n- \'hello\'\n-* "hello"\n- hello\n? JSON strings use double quotes.'],
+            ['How do I ask for a number within a range?',
+                'Put the range after `number:`. The form only accepts whole numbers in that range.',
+                '![number: 1-5] Rate the training'],
+            ['How do I ask for a date or time?',
+                '`[date]` asks for a date, `[time]` for a time, and `[datetime]` for both.',
+                '![date] Inspection Date'],
+            ['Which other field types are there?',
+                '`[textarea]` long answers, `[email]`, `[phoneNumber]`, `[currency]` money in dollars, `[checkbox]` a single tick box, and `[signature]`. Type `[` to see them all with descriptions.',
+                '[textarea] Comments\n[email] Email\n[phoneNumber] Phone\n[currency] Amount\n![checkbox] I agree to the terms\n![signature] Signature'],
+            ['How do I add a photo field?',
+                '`[photo]` adds a yellow placeholder box. In the Form.io builder, replace the box with your platform\'s photo component. A `!` in front notes that the photo is required. In the fillable PDF it reads "Attach photos separately".',
+                '![photo] Damage Photos']
+        ]],
+        ['Layout', [
+            ['How do I group fields under a heading?',
+                'Start with `[panel]` and a title, then list the fields. A blank line ends the panel. `[fieldset]` and `[well]` group fields the same way with a lighter look.',
+                '[panel] Site Details\n![textfield] Site Name\n![date] Date\n'],
+            ['How do I split the form into pages?',
+                'Put `===` and a page name on its own line. Everything below it belongs to that page until the next `===`. In Form.io, choose the Wizard display to show one page per screen.',
+                '=== Site Details\n![textfield] Site Name\n\n=== Sign Off\n![signature] Supervisor'],
+            ['How do I put fields side by side?',
+                '`[table: 2x2]` makes a table with 2 rows and 2 columns, and the fields below it fill the cells left to right. `[table: 2]` makes 2 columns and adds rows as needed. A blank line ends the table.',
+                '[table: 2] Contact\n[textfield] First Name\n[textfield] Last Name\n[email] Email\n[phoneNumber] Phone\n'],
+            ['How do I let people add rows, like a parts list?',
+                `Put the columns after \`editgrid:\`, separated by commas. After a column name, \`$\` makes it money, \`#\` a number and \`?\` a tick box; \`!\` in front makes it required. Widths: \`(s)\` is small, \`(l)\` large and \`(xl)\` extra large (they share the row ${w.s}:${w.normal}:${w.l}:${w.xl} against a normal column). Add \`~openWhenEmpty\` to show the first row ready to fill.`,
+                '[editgrid: !Part(xl), Qty#(s), Price$, Installed?(s)] Parts Used'],
+            ['How do I repeat a group of fields a set number of times?',
+                `Start with \`[repeat: 3]\` and a name, then list the fields. A blank line ends the group. The first copy always shows; each later copy appears when the person ticks "Add another". Without a number you get ${REPEAT_COPIES} copies.`,
+                '[repeat: 3] Defect\n[textfield] Defect\n[textarea] Action Taken\n']
+        ]],
+        ['Math and charts', [
+            ['How do I calculate a total?',
+                'Put `=` and a formula after the type, using other fields\' labels. The result fills itself in, updates as people type, and cannot be edited. A label that contains + - * / ( ) must be in quotes inside the formula.',
+                '[number] Hours\n[currency] Rate\n[currency: =Hours * Rate] Labor Total'],
+            ['How do I total a column in a row list?',
+                'Right under the `[editgrid]` line, add `= Column: formula` to calculate a column in every row. Then `SUM(Column)` adds that column across all the rows.',
+                '[editgrid: Item(xl), Qty#(s), Price$, Line Total$] Items\n= Line Total: Qty * Price\n\n[currency: =SUM(Line Total)] Items Total'],
+            ['How do I add a chart?',
+                'List number or money fields by label after `chart:`. Each bar shows the amount and its share of the total, and redraws as people type.',
+                '[currency] Labor\n[currency] Materials\n[chart: Labor, Materials] Cost Breakdown']
+        ]],
+        ['Text, HTML and instructions', [
+            ['How do I add instructions or a heading?',
+                '`[content]` followed by HTML adds text, such as instructions. `[html: h2]` followed by text adds a heading; use any HTML tag in place of h2.',
+                '[html: h2] Before You Start\n[content] <p>Check the area is clear before starting.</p>'],
+            ['How do I paste HTML from TinyMCE or another editor?',
+                'Put `[content]` on its own line, then `<<<`, paste the HTML, and end with `>>>`. Everything in between stays HTML, blank lines included. `[html: div]` works the same way.',
+                '[content]\n<<<\n<p>Paste HTML here</p>\n>>>']
+        ]],
+        ['PDF, printing and summaries', [
+            ['How do I make a fillable PDF?',
+                `Put \`#! pdf\` under the title. The Preview then shows the PDF, and the PDF button above the JSON downloads it. \`#! pdf long\` makes one long page for tablets, and \`#! pdf phone\` one long page sized for phones. Row lists get ${PDF_GRID_ROWS} blank rows; \`~rows: 10\` under one changes that.`,
+                '# Daily Site Inspection\n#! pdf'],
+            ['How do I let people print a clean copy?',
+                'Put `[print]` on the first line. Submitted entries then show a button that makes a clean, print-ready PDF of the form.',
+                '[print]'],
+            ['How do I show a summary of the answers?',
+                '`[allfields]` adds a formatted summary of every answered field, saved with the entry. Add `~showBlanks` under it to list unanswered fields too.',
+                '[allfields] Entry Summary'],
+            ['How do I find out why photo uploads fail?',
+                '`[diagnostics]` adds a test section: a photo upload plus device, connection and upload-speed reports that fill themselves in. After uploading, press Confirm Photo Upload to add a full check to the results.',
+                '[diagnostics] Upload Diagnostics']
+        ]],
+        ['Other Form.io settings', [
+            ['How do I change a setting that has no shorthand?',
+                'On a new line under the field, type `~` to see every Form.io setting for that field, each with an explanation. Pick one and fill in the value. The ⓘ in the margin explains what each `~` line does.',
+                '[textfield] Employee ID\n~placeholder: "e.g. 10442"\n~description: "Found on your badge"']
+        ]]
     ];
-    document.getElementById('defaults-pane').innerHTML =
-        '<table class="defaults-table"><thead><tr><th>Feature</th><th>Default</th><th>Change it with</th><th>Example</th></tr></thead><tbody>' +
-        rows.map(r => '<tr>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') +
-        '</tbody></table>';
+    document.getElementById('help-pane').innerHTML = groups.map(([title, entries]) =>
+        '<div class="help-group"><h3>' + esc(title) + '</h3>' + entries.map(([q, a, ex]) =>
+            '<div class="help-entry"><div class="help-q">' + esc(q) + '</div><p class="help-a">' + md(a) + '</p>' +
+            (ex ? '<div class="help-ex"><code>' + esc(ex).replace(/\n/g, '<br>') + '</code>' +
+                '<button class="btn-insert" data-snippet="' + esc(ex.endsWith('\n') ? ex : ex + '\n') + '">Insert</button></div>' : '') +
+            '</div>').join('') + '</div>').join('');
 })();
 
 document.querySelectorAll('.btn-insert').forEach(btn => {
@@ -2545,8 +2590,6 @@ const quickSnippets = [
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
-    { name: 'notes', desc: 'Note for future form builders (hidden Builder Notes box)', syntax: '[notes] ${1:Note for whoever edits this form later}' },
-    { name: 'nonotes', desc: 'Turn off the hidden Builder Notes box', syntax: '#! no notes' },
     { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n- ${3:Choice 1}\n- ${4:Choice 2}\n+++' }
 ];
 
@@ -2587,8 +2630,6 @@ const snippetAliases = {
     htmlblock: 'html block',
     print: 'pdf, export',
     allfields: 'summary, review',
-    notes: 'builder notes, comment, memo',
-    nonotes: 'turn off builder notes',
     bulk: 'checklist, questions'
 };
 
