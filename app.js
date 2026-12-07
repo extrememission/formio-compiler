@@ -1561,7 +1561,7 @@ function selfCheckRun(instance, reportKey) {
             DATA_REF.lastIndex = 0;
             while ((m = DATA_REF.exec(code))) dataRefs.push({ c: c, what: what, key: m[1] || m[2] });
         };
-        var ODD = /[‘’“”–— …​‌‍﻿]/;
+        var ODD = /[\u2018\u2019\u201C\u201D\u2013\u2014\u00A0\u2026\u200B\u200C\u200D\uFEFF]/;
 
         var walk = function (list, scope, noPrint, where) {
             (list || []).forEach(function (c) {
