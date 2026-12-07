@@ -703,6 +703,10 @@ function buildComponent(type, label, choicesStr, isRequired, asIs, row) {
     }
     if (type === 'copy') return buildCopyBox(label || 'Copy this', choicesStr || '');
     if (type === 'diagnostics') return buildDiagnostics(label || 'Upload Diagnostics');
+    if (type === 'selfcheck') {
+        compileWarnings.push({ row, text: 'Remove [selfcheck] before going live' });
+        return buildSelfCheck(label || 'Form Self-Check');
+    }
     if (type === 'allfields') return buildAllFields(label || 'Entry Summary');
 
     if (type.startsWith('fs') && type.length > 2) {
@@ -1530,6 +1534,152 @@ function buildDiagnostics(title) {
     };
 }
 
+// [selfcheck]: lists things in the live form that can blank an entry card or lose answers
+function selfCheckRun(instance, reportKey) {
+    var root = instance && instance.root;
+    if (!root || (instance.options && instance.options.readOnly)) return; // viewing an entry: nothing to check
+    var st = window.__formioSelfCheckState || (window.__formioSelfCheckState = {});
+    clearTimeout(st.timer);
+    st.timer = setTimeout(function () {
+        var report = root.getComponent(reportKey);
+        if (!report) return;
+        var schema = ((root.form || root._form || {}).components) || [];
+        var problems = [], notes = [], count = 0;
+        var seen = {}, allKeys = {}, gridCols = {}, conditions = [], dataRefs = [];
+        var whereOf = typeof WeakMap === 'function' ? new WeakMap() : null;
+        var SCOPES = { editgrid: 1, datagrid: 1, container: 1, tree: 1, datamap: 1, form: 1 };
+        var name = function (c) {
+            var where = whereOf && whereOf.get(c);
+            return (where ? where + ' > ' : '') + '"' + (c.label || c.legend || c.title || c.type || 'component') + '"' + (c.key ? ' [' + c.key + ']' : '');
+        };
+        var CODE_ARGS = 'data, row, instance, value, show, valid, component, util, utils, moment, _, input, form, submission, rowIndex, event';
+        var DATA_REF = /\bdata\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*['"]([^'"]+)['"]\s*\])/g;
+        var checkCode = function (c, what, code) {
+            if (!code || typeof code !== 'string') return;
+            try { new Function(CODE_ARGS, code); } catch (e) { problems.push(name(c) + ': ' + what + ' has a code error (' + e.message + '). Form.io may stop drawing the form or the entry card here.'); }
+            var m;
+            DATA_REF.lastIndex = 0;
+            while ((m = DATA_REF.exec(code))) dataRefs.push({ c: c, what: what, key: m[1] || m[2] });
+        };
+        var ODD = /[‘’“”–— …​‌‍﻿]/;
+
+        var walk = function (list, scope, noPrint, where) {
+            (list || []).forEach(function (c) {
+                if (!c || typeof c !== 'object') return;
+                if (/^selfcheck/i.test(c.key || '')) return; // this checker
+                count++;
+                if (whereOf) whereOf.set(c, where);
+                if (c.label === undefined || c.label === null || c.label === '') {
+                    problems.push((where ? where + ' > ' : '') + 'A ' + (c.type || 'component') + (c.key ? ' [' + c.key + ']' : '') + ' has no label. Some viewers crash on this and show a blank entry card.');
+                }
+                if (!c.key) { if (c.input) problems.push(name(c) + ' has no key, so its answer can\'t be saved.'); }
+                else {
+                    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(c.key)) problems.push(name(c) + ': the key has spaces, periods or symbols, which can misplace its answer.');
+                    var id = scope + '|' + c.key;
+                    if (seen[id]) problems.push(name(c) + ' has the same key as ' + seen[id] + '. Only one of them keeps its answer.');
+                    else seen[id] = name(c);
+                    allKeys[c.key] = true;
+                }
+                var cond = c.conditional || {};
+                if (cond.when) conditions.push({ c: c, when: String(cond.when) });
+                if ((cond.when || cond.json || c.customConditional) && c.input && c.clearOnHide !== false && c.type !== 'hidden') {
+                    notes.push(name(c) + ' can be hidden by a condition, and its answer is erased when it is (clearOnHide).');
+                }
+                checkCode(c, 'Custom Conditional', c.customConditional);
+                checkCode(c, 'Calculated Value', c.calculateValue);
+                checkCode(c, 'Custom Default Value', c.customDefaultValue);
+                checkCode(c, 'Custom Validation', c.validate && c.validate.custom);
+                if (c.type === 'button' && c.action === 'custom') checkCode(c, 'Button action', c.custom);
+                (c.logic || []).forEach(function (l, li) {
+                    var label = 'Logic ' + (l && l.name ? '"' + l.name + '"' : (li + 1));
+                    if (l && l.trigger && l.trigger.type === 'javascript') checkCode(c, label + ' trigger', l.trigger.javascript);
+                    ((l && l.actions) || []).forEach(function (a) {
+                        if (a && a.type === 'value') checkCode(c, label + ' value action', a.value);
+                        if (a && a.type === 'customAction') checkCode(c, label + ' custom action', a.customAction);
+                    });
+                });
+                if (c.input && c.persistent === false && c.type !== 'hidden' && c.type !== 'button') notes.push(name(c) + ' is set not to save its answer (persistent: false).');
+                if ((c.type === 'radio' || c.type === 'selectboxes') && !(c.values || []).length) problems.push(name(c) + ' has no choices.');
+                if (c.type === 'select' && c.dataSrc === 'values' && !((c.data && c.data.values) || []).length) problems.push(name(c) + ' is a dropdown with no choices.');
+                var html = c.type === 'content' ? c.html : c.type === 'htmlelement' ? c.content : '';
+                if (html && !noPrint && !/\{%|\{\{/.test(html)) {
+                    var rich = String(html).match(/<\s*(?!\/?(?:b|br|p|strong|i|em|u)\b)\/?[a-z][a-z0-9]*/gi);
+                    if (rich) notes.push(name(c) + ' uses richer HTML (' + rich.map(function (t) { return t.replace(/[<\/\s]/g, '').toLowerCase(); }).filter(function (t, i, a) { return a.indexOf(t) === i; }).slice(0, 4).join(', ') + '). Some PDF exports hang on it; <b> and <br> are safest.');
+                }
+                if (ODD.test(c.label || '')) notes.push(name(c) + ': the label has curly quotes, long dashes, special spaces or invisible characters, which Form.io can garble.');
+
+                var inner = SCOPES[c.type] && c.key ? c.key : scope;
+                var np = noPrint || /\bno-print\b/.test(c.customClass || ''); // e.g. [print]: never in a PDF
+                var title = ['panel', 'fieldset', 'editgrid', 'datagrid', 'well'].indexOf(c.type) >= 0 ? (c.title || c.legend || c.label || '') : '';
+                var here = title ? (where ? where + ' > ' : '') + title : where;
+                if ((c.type === 'editgrid' || c.type === 'datagrid') && c.key) gridCols[c.key] = {};
+                var kids = function (l, w) {
+                    walk(l, inner, np, w);
+                    if (gridCols[c.key]) (l || []).forEach(function (k) { if (k && k.key) gridCols[c.key][k.key] = true; });
+                };
+                if (c.type === 'tabs') (c.components || []).forEach(function (tab) { kids(tab && tab.components, tab && tab.label ? (here ? here + ' > ' : '') + tab.label : here); });
+                else kids(c.components, here);
+                (c.columns || []).forEach(function (col) { kids(col && col.components, here); });
+                if (Array.isArray(c.rows)) c.rows.forEach(function (r) { (r || []).forEach(function (cell) { kids(cell && cell.components, here); }); });
+            });
+        };
+        walk(schema, '', false, '');
+
+        conditions.forEach(function (x) {
+            var key = x.when.split('.').pop();
+            if (!allKeys[key]) problems.push(name(x.c) + ' shows or hides based on [' + x.when + '], which isn\'t in this form, so it may never show.');
+        });
+        var refSeen = {};
+        dataRefs.forEach(function (x) {
+            var id = x.what + '|' + x.key + '|' + (x.c.key || '');
+            if (allKeys[x.key] || refSeen[id]) return;
+            refSeen[id] = true;
+            problems.push(name(x.c) + ': ' + x.what + ' uses [' + x.key + '], which isn\'t in this form, so it may not work.');
+        });
+
+        // Answers saved under keys this form no longer has: they exist but never show on the entry card
+        var data = root.data || (root.submission && root.submission.data) || {};
+        Object.keys(data).forEach(function (k) {
+            if (k === 'submit' || /^selfcheck/i.test(k)) return;
+            if (!allKeys[k]) problems.push('This entry has an answer saved under [' + k + '], but no field in the form has that key. It won\'t show on the entry card (a field was renamed or re-keyed).');
+            else if (gridCols[k] && Array.isArray(data[k])) {
+                var lost = {};
+                data[k].forEach(function (row) { Object.keys(row || {}).forEach(function (rk) { if (!gridCols[k][rk]) lost[rk] = true; }); });
+                Object.keys(lost).forEach(function (rk) { problems.push('Rows of [' + k + '] have answers under [' + rk + '], which isn\'t a column of that grid any more. They won\'t show.'); });
+            }
+        });
+
+        var lines = [];
+        if (!problems.length && !notes.length) lines.push('No problems found (' + count + ' components checked).');
+        else {
+            lines.push(problems.length + ' problem' + (problems.length === 1 ? '' : 's') + ', ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' (' + count + ' components checked)');
+            if (problems.length) { lines.push('', 'PROBLEMS: can blank the entry card or lose answers'); problems.forEach(function (p, i) { lines.push((i + 1) + '. ' + p); }); }
+            if (notes.length) { lines.push('', 'NOTES: worth a look, often intended'); notes.forEach(function (n) { lines.push('- ' + n); }); }
+        }
+        var text = lines.join('\n');
+        if (report.dataValue !== text) {
+            report.setValue(text);
+            if (window.console) console.info('[Form Self-Check]\n' + text);
+        }
+    }, 300);
+}
+
+function buildSelfCheck(title) {
+    const reportKey = generateSmartKey('selfCheckReport');
+    const install = 'if (!window.__formioSelfCheck) window.__formioSelfCheck = ' + selfCheckRun.toString() + ';\n' +
+        'window.__formioSelfCheck(instance, ' + JSON.stringify(reportKey) + ');\nshow = true;';
+    return {
+        label: title, legend: title, key: generateSmartKey('selfCheck'), type: 'fieldset', input: false, tableView: false, customClass: 'no-print',
+        components: [
+            { label: 'Self-Check Report', key: reportKey, type: 'textarea', input: true, tableView: false, persistent: false, disabled: true,
+                autoExpand: true, rows: 3, placeholder: 'Checking...', customClass: 'text-monospace font-monospace',
+                description: 'Finds things that can blank an entry card or lose answers. Nothing here is saved. Remove before going live.' },
+            { label: 'Self-Check Installer', key: generateSmartKey('selfCheckInstaller'), type: 'hidden',
+                input: true, tableView: false, persistent: false, clearOnHide: false, customConditional: install }
+        ]
+    };
+}
+
 function allFieldsRun(instance, showBlanks) {
     var root = instance && instance.root;
     if (!root) return '';
@@ -2115,7 +2265,7 @@ function compileShorthandUnsafe() {
                 if (def.type === 'editgrid' && def.choices && comp.components.length > 5 && !pdfMode) {
                     compileWarnings.push({ row: i, text: `${comp.components.length} columns: more than 5 can get cramped in the saved-rows table` });
                 }
-                const leftOut = { chart: 'Charts', allfields: '[allfields]', diagnostics: '[diagnostics]', print: '[print]' }[def.type];
+                const leftOut = { chart: 'Charts', allfields: '[allfields]', diagnostics: '[diagnostics]', selfcheck: '[selfcheck]', print: '[print]' }[def.type];
                 if (leftOut) pdfNotes.push({ row: i, warn: true, text: `${leftOut} can't work in a PDF: left out` });
                 else if (formulaOf.has(comp) && /^(SUMMARY|LIST\s+BY|LOG)\(/i.test(formulaOf.get(comp))) pdfNotes.push({ row: i, warn: true, text: "Reports can't work in a PDF: left out" });
                 else if (formulaOf.has(comp)) pdfNotes.push({ row: i, text: 'In the PDF: a plain box (the formula only calculates in Form.io)' });
@@ -2574,7 +2724,10 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
                 '[allfields] Entry Summary'],
             ['How do I find out why photo uploads fail?',
                 '`[diagnostics]` adds a test section: a photo upload plus device, connection and upload-speed reports that fill themselves in. After uploading, press Confirm Photo Upload to add a full check to the results.',
-                '[diagnostics] Upload Diagnostics']
+                '[diagnostics] Upload Diagnostics'],
+            ['How do I check a form for problems before it goes live?',
+                '`[selfcheck]` adds a report that checks the form while it runs: duplicate or bad keys, code errors, conditions and code that use fields not in the form, empty choice lists, and saved answers that no longer match a field. Each problem says where it is. It never prints. Remove it before going live.',
+                '[selfcheck]']
         ]],
         ['Other Form.io settings', [
             ['How do I change a setting that has no shorthand?',
@@ -2674,6 +2827,7 @@ const quickSnippets = [
     { name: 'print', desc: 'Export Clean PDF button', syntax: '[print] ${1:Export Clean PDF}' },
     { name: 'printdocument', desc: 'Clean PDF of the content only, like a document (portrait)', syntax: '[print: document]' },
     { name: 'diagnostics', desc: 'Device, connection & photo upload test', syntax: '[diagnostics] ${1:Upload Diagnostics}' },
+    { name: 'selfcheck', desc: 'Checks the form for problems while it runs (remove before going live)', syntax: '[selfcheck]' },
     { name: 'allfields', desc: 'Summary of every answered field (prints formatted)', syntax: '[allfields] ${1:Entry Summary}' },
     { name: 'bulk', desc: 'Bulk Mode Wrapper', syntax: '+++ ![radio] ${1:Question 1}\n${2:Question 2}\n- ${3:Choice 1}\n- ${4:Choice 2}\n+++' }
 ];
@@ -2716,6 +2870,7 @@ const snippetAliases = {
     copy: 'ai prompt, prompt, copy text, clipboard',
     print: 'pdf, export',
     allfields: 'summary, review',
+    selfcheck: 'check, lint, problems, test form',
     bulk: 'checklist, questions'
 };
 
