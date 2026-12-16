@@ -44,11 +44,22 @@ body {
 .left-pane { width: 450px; min-width: 120px; display: flex; flex-direction: column; background: var(--bg-surface); }
 .editor-panel { flex: 1; min-width: 120px; display: flex; flex-direction: column; background: var(--bg-main); }
 .resizer {
-    width: 3px; background: var(--border); cursor: col-resize; transition: background 0.2s;
+    flex: none; position: relative; width: 6px; background: var(--border); cursor: col-resize; transition: background 0.2s;
     display: flex; justify-content: center; align-items: center; z-index: 10;
 }
-.resizer:hover, .resizer:active { background: var(--accent); width: 4px; }
+.resizer::before { content: ''; position: absolute; top: 0; bottom: 0; left: -5px; right: -5px; }
+.resizer::after { content: ''; width: 2px; height: 28px; border-left: 2px dotted var(--text-muted); }
+.resizer:hover, .resizer:active { background: var(--accent); }
+.resizer:hover::after, .resizer:active::after { border-color: #fff; }
 .resizer.hidden { display: none; }
+.editor-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.editor-panel.collapsed { flex: none; width: 36px; min-width: 36px; background: var(--bg-surface); }
+.editor-panel.collapsed .editor-body { display: none; }
+.editor-panel:not(.collapsed) .json-strip { display: none; }
+.json-strip { flex: 1; display: flex; flex-direction: column; align-items: center; min-height: 0; }
+#json-strip-tools { padding-top: 8px; }
+#json-strip-tools .btn-text { padding: 6px 8px; }
+#json-strip-tools .btn-text i { margin: 0; }
 
 .preview-pane { flex: none; min-width: 120px; display: flex; flex-direction: column; background: var(--bg-surface); }
 .preview-pane.collapsed { width: 36px; min-width: 36px; border-left: 1px solid var(--border); }
@@ -77,6 +88,8 @@ body {
     body[data-tab="preview"] .preview-pane { display: flex !important; }
     .preview-pane .preview-strip, #btn-preview-close { display: none !important; }
     .preview-pane .preview-body { display: flex !important; }
+    .editor-panel .json-strip, #btn-json-close { display: none !important; }
+    .editor-panel .editor-body { display: flex !important; }
     .mobile-tabs {
         display: flex; flex: none; background: var(--bg-surface); border-top: 1px solid var(--border);
         padding-bottom: env(safe-area-inset-bottom);

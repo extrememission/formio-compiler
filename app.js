@@ -214,31 +214,81 @@ document.getElementById('btn-font-dec').addEventListener('click', () => {
     editor.setFontSize(currentFontSize + "px");
 });
 
-const layout = { leftWidth: null, previewWidth: null, previewOpen: false };
+const layout = { leftWidth: null, previewWidth: null, previewOpen: false, jsonOpen: true };
 try { Object.assign(layout, JSON.parse(localStorage.getItem('layout')) || {}); } catch (e) {}
 const saveLayout = () => { try { localStorage.setItem('layout', JSON.stringify(layout)); } catch (e) {} };
 
 const leftPane = document.getElementById('left-pane');
+const editorPanel = document.getElementById('editor-panel');
 const previewPane = document.getElementById('preview-pane');
+const dragResizer = document.getElementById('drag-resizer');
 const previewResizer = document.getElementById('preview-resizer');
-const MIN_PANE = 120;
+const MIN_PANE = 120, STRIP_W = 36, RESIZER_W = 6;
+const copyHome = document.getElementById('btn-download');
+const stripTools = document.getElementById('json-strip-tools');
 
+// Widths are clamped so the panes always fit the window; otherwise the browser squeezes the dividers to nothing
 function applyLayout() {
-    if (layout.leftWidth) {
-        leftPane.style.width = layout.leftWidth + 'px';
-        leftPane.style.flex = 'none';
-    }
+    const isPhone = window.matchMedia('(max-width: 767px)').matches;
+    const jsonOpen = layout.jsonOpen !== false || isPhone;
+    const copy = document.getElementById('btn-copy');
+    if (jsonOpen && copy.parentNode !== copyHome.parentNode) copyHome.parentNode.insertBefore(copy, copyHome);
+    if (!jsonOpen && copy.parentNode !== stripTools) stripTools.appendChild(copy);
+    editorPanel.classList.toggle('collapsed', !jsonOpen);
+    dragResizer.classList.toggle('hidden', !jsonOpen);
     previewPane.classList.toggle('collapsed', !layout.previewOpen);
     previewResizer.classList.toggle('hidden', !layout.previewOpen);
+    const gaps = RESIZER_W * ((jsonOpen ? 1 : 0) + (layout.previewOpen ? 1 : 0));
+    const leftMin = parseFloat(getComputedStyle(leftPane).minWidth) || MIN_PANE;
+    if (!jsonOpen) {
+        leftPane.style.width = 'auto';
+        leftPane.style.flex = '1 1 0';
+    } else if (layout.leftWidth) {
+        const room = window.innerWidth - gaps - MIN_PANE - (layout.previewOpen ? MIN_PANE : STRIP_W);
+        leftPane.style.width = Math.max(leftMin, Math.min(layout.leftWidth, room)) + 'px';
+        leftPane.style.flex = 'none';
+    } else {
+        leftPane.style.width = '45%';
+        leftPane.style.flex = '';
+    }
     if (layout.previewOpen) {
-        const maxPreview = window.innerWidth - leftPane.offsetWidth - MIN_PANE;
-        previewPane.style.width = Math.max(MIN_PANE, Math.min(layout.previewWidth, maxPreview)) + 'px';
+        const others = jsonOpen ? leftPane.offsetWidth + MIN_PANE : leftMin + STRIP_W;
+        const want = layout.previewWidth || Math.round(window.innerWidth / 3);
+        previewPane.style.width = Math.max(MIN_PANE, Math.min(want, window.innerWidth - gaps - others)) + 'px';
     } else {
         previewPane.style.width = '';
     }
     editor.resize();
     shorthand.resize();
 }
+
+let layoutFrame = 0;
+window.addEventListener('resize', () => {
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = requestAnimationFrame(applyLayout);
+});
+
+function resetLayout() {
+    const third = Math.round(window.innerWidth / 3);
+    layout.leftWidth = third;
+    layout.previewWidth = third;
+    layout.jsonOpen = true;
+    applyLayout();
+    saveLayout();
+}
+dragResizer.addEventListener('dblclick', resetLayout);
+previewResizer.addEventListener('dblclick', resetLayout);
+
+document.getElementById('btn-json-close').addEventListener('click', () => {
+    layout.jsonOpen = false;
+    applyLayout();
+    saveLayout();
+});
+document.getElementById('btn-json-open').addEventListener('click', () => {
+    layout.jsonOpen = true;
+    applyLayout();
+    saveLayout();
+});
 
 function makeResizer(resizer, onMove) {
     let isResizing = false;
@@ -264,8 +314,9 @@ function makeResizer(resizer, onMove) {
     });
 }
 
-makeResizer(document.getElementById('drag-resizer'), (x) => {
-    if (x > MIN_PANE && x < window.innerWidth - previewPane.offsetWidth - MIN_PANE) {
+makeResizer(dragResizer, (x) => {
+    const gaps = RESIZER_W * (1 + (layout.previewOpen ? 1 : 0));
+    if (x > MIN_PANE && x < window.innerWidth - previewPane.offsetWidth - MIN_PANE - gaps) {
         layout.leftWidth = x;
         leftPane.style.width = x + 'px';
         leftPane.style.flex = 'none';
@@ -273,8 +324,11 @@ makeResizer(document.getElementById('drag-resizer'), (x) => {
 });
 
 makeResizer(previewResizer, (x) => {
-    const w = window.innerWidth - x;
-    if (w > MIN_PANE && x > leftPane.offsetWidth + MIN_PANE) {
+    const w = window.innerWidth - x - RESIZER_W;
+    const jsonOpen = layout.jsonOpen !== false;
+    const gaps = RESIZER_W * (jsonOpen ? 1 : 0);
+    const others = jsonOpen ? leftPane.offsetWidth + MIN_PANE : (parseFloat(getComputedStyle(leftPane).minWidth) || MIN_PANE) + STRIP_W;
+    if (w > MIN_PANE && x > others + gaps) {
         layout.previewWidth = w;
         previewPane.style.width = w + 'px';
     }

@@ -31,11 +31,18 @@
             <div id="shorthand-input"></div>
         </section>
 
-        <div class="resizer" id="drag-resizer"></div>
+        <div class="resizer" id="drag-resizer" title="Drag to resize. Double-click to reset."></div>
 
-        <section class="editor-panel">
+        <section class="editor-panel" id="editor-panel">
+            <div class="json-strip">
+                <div id="json-strip-tools"></div>
+                <button id="btn-json-open" class="preview-strip" title="Open Generated JSON"><span>JSON</span></button>
+            </div>
+            <div class="editor-body">
             <div class="panel-header">
-                <div class="pane-title">Generated JSON</div>
+                <div class="pane-title">Generated JSON
+                    <button id="btn-json-close" class="btn-mini" title="Fold away the JSON (Copy stays available)"><i class="fa-solid fa-angles-left"></i></button>
+                </div>
                 <div class="pane-toolbar">
                     <button id="btn-copy" class="btn-text" title="Copy Schema"><i class="fa-regular fa-copy"></i></button>
                     <button id="btn-download" class="btn-text" title="Download Schema"><i class="fa-solid fa-download"></i></button>
@@ -48,9 +55,10 @@
                 </div>
             </div>
             <div id="json-editor"></div>
+            </div>
         </section>
 
-        <div class="resizer hidden" id="preview-resizer"></div>
+        <div class="resizer hidden" id="preview-resizer" title="Drag to resize. Double-click to reset."></div>
 
         <section class="preview-pane collapsed" id="preview-pane">
             <button id="btn-preview-open" class="preview-strip" title="Open Form Preview">
