@@ -768,7 +768,7 @@ function buildComponent(type, label, choicesStr, isRequired, asIs, row) {
         usedLookupKeys.add(type);
         const lookupLabel = label || lookupLabels[type] || type.charAt(2).toUpperCase() + type.slice(3);
         const lookup = { label: lookupLabel, key: key, type: 'select', placeholder: 'Type to select...', input: true, tableView: true };
-        if (type === 'fscompany') lookup.multiple = true;
+        if (type === 'fscompany') { lookup.multiple = true; delete lookup.placeholder; }
         if (isRequired) lookup.validate = { required: true };
         return lookup;
     }
