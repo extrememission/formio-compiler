@@ -20,6 +20,7 @@
                     <input type="file" id="file-open" accept=".txt,text/plain" hidden>
                     <div style="width: 1px; height: 20px; background: var(--border); margin: 0 5px;"></div>
                     <button id="btn-help" class="btn-text" title="Snippet Library"><i class="fa-solid fa-book"></i></button>
+                    <button id="btn-html-edit" class="btn-text" title="Edit HTML visually&#10;On a [content] or [html: tag] line: edits that block.&#10;Anywhere else: adds a new [content] block."><i class="fa-solid fa-code"></i></button>
                     <button id="btn-theme" class="btn-text" title="Toggle Theme"><i class="fa-solid fa-moon"></i></button>
                     <button id="btn-jump-top" class="btn-text" title="Top of everything (all three panes)"><i class="fa-solid fa-angles-up"></i></button>
                     <button id="btn-jump-bottom" class="btn-text" title="Bottom of everything (all three panes)"><i class="fa-solid fa-angles-down"></i></button>
@@ -80,6 +81,19 @@
         <button data-tab="json"><i class="fa-solid fa-code"></i><span>JSON</span></button>
         <button data-tab="preview"><i class="fa-solid fa-eye"></i><span>Preview</span></button>
     </nav>
+
+    <div id="html-modal" class="modal-overlay hidden">
+        <div class="modal-content html-modal-content">
+            <div class="modal-header">
+                <h2><i class="fa-solid fa-code"></i> <span id="html-modal-title">Edit HTML</span></h2>
+                <div class="html-modal-actions">
+                    <button id="btn-html-cancel" class="btn-text">Cancel</button>
+                    <button id="btn-html-done" class="btn-primary">Done</button>
+                </div>
+            </div>
+            <div class="modal-body"><div id="html-modal-status" class="snippet-empty"></div><textarea id="html-editor-area"></textarea></div>
+        </div>
+    </div>
 
     <div id="snippet-modal" class="modal-overlay hidden">
         <div class="modal-content">

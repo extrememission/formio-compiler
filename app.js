@@ -2651,6 +2651,110 @@ snippetSearch.addEventListener('keydown', (e) => {
 });
 document.getElementById('btn-close-modal').addEventListener('click', () => snippetModal.classList.add('hidden'));
 
+// Visual HTML editor (Jodit, MIT). Loaded from the CDN only on first use, pinned and integrity-checked.
+const JODIT_FILES = {
+    js: { url: 'https://cdn.jsdelivr.net/npm/jodit@4.22.3/es2021.en/jodit.fat.min.js', sri: 'sha384-isiQUzWZsJmBYYYWys59FJ1aCZl6egQT/J3LdHqut3M40L9Tlh5wqySJ7OplwgGE' },
+    css: { url: 'https://cdn.jsdelivr.net/npm/jodit@4.22.3/es2021.en/jodit.fat.min.css', sri: 'sha384-OECVjJfE4766mevzGLyqRPtMnWvoTwRTILSBtGM8C6WNZT9MNMj1EiN/+7PAJkQ4' }
+};
+let joditLoading = null, jodit = null, htmlTarget = null;
+const htmlModal = document.getElementById('html-modal');
+const htmlStatus = document.getElementById('html-modal-status');
+
+function loadJodit() {
+    if (joditLoading) return joditLoading;
+    joditLoading = new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        Object.assign(css, { rel: 'stylesheet', href: JODIT_FILES.css.url, integrity: JODIT_FILES.css.sri, crossOrigin: 'anonymous' });
+        document.head.appendChild(css);
+        const js = document.createElement('script');
+        Object.assign(js, { src: JODIT_FILES.js.url, integrity: JODIT_FILES.js.sri, crossOrigin: 'anonymous' });
+        js.onload = () => resolve(window.Jodit);
+        js.onerror = () => { joditLoading = null; reject(new Error('load failed')); };
+        document.head.appendChild(js);
+    });
+    return joditLoading;
+}
+
+// Finds the [content] / [html: tag] block at the cursor: its head line, its HTML and the lines it spans
+function findHtmlBlock() {
+    const s = shorthand.session, row = shorthand.getCursorPosition().row, n = s.getLength();
+    const HEAD = /^\s*[!@]*\[\s*(content|html(\s*:[^\]]*)?)\s*\]/i;
+    let head = -1;
+    if (HEAD.test(s.getLine(row))) head = row;
+    else {
+        for (let r = row; r >= 0; r--) {
+            const t = s.getLine(r).trim();
+            if (t === '>>>' && r < row) break;
+            if (t === '<<<') { if (r > 0 && HEAD.test(s.getLine(r - 1))) head = r - 1; break; }
+        }
+    }
+    if (head === -1) return { row, insert: true };
+    const line = s.getLine(head), prefix = line.match(HEAD)[0].trim();
+    let html = line.slice(line.match(HEAD)[0].length).trim(), end = head;
+    if (!html && head + 1 < n && s.getLine(head + 1).trim() === '<<<') {
+        for (let r = head + 2; r < n; r++) if (s.getLine(r).trim() === '>>>') { end = r; break; }
+        if (end > head) html = s.getLines(head + 2, end - 1).join('\n');
+    }
+    if (end === head && row > head) return { row, insert: true }; // unclosed block: don't guess
+    return { head, end, prefix, html };
+}
+
+// Strips scripts, event attributes and javascript: links so pasted HTML can't carry code into the form
+function cleanHtml(html) {
+    const doc = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html');
+    doc.body.querySelectorAll('script, object, embed, base, meta, link').forEach(el => el.remove());
+    doc.body.querySelectorAll('*').forEach(el => {
+        [...el.attributes].forEach(a => {
+            if (/^on/i.test(a.name) || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && /^\s*(javascript|vbscript|data:text\/html)/i.test(a.value))) el.removeAttribute(a.name);
+        });
+    });
+    return doc.body.innerHTML
+        .replace(/(<\/(p|div|h[1-6]|ul|ol|li|table|thead|tbody|tr|blockquote)>|<br\s*\/?>)(?!\n)/gi, '$1\n')
+        .split('\n').filter(l => l.trim() !== '>>>' && l.trim() !== '<<<').join('\n').trim();
+}
+
+async function openHtmlEditor() {
+    htmlTarget = findHtmlBlock();
+    document.getElementById('html-modal-title').textContent = htmlTarget.insert ? 'New HTML block' : 'Edit HTML: ' + htmlTarget.prefix;
+    htmlModal.classList.remove('hidden');
+    if (!jodit) {
+        htmlStatus.textContent = 'Loading the editor...';
+        try {
+            const J = await loadJodit();
+            jodit = J.make('#html-editor-area', {
+                theme: isDarkTheme ? 'dark' : 'default', height: 460, hidePoweredByJodit: true, showXPathInStatusbar: false,
+                removeButtons: ['about', 'file'], toolbarAdaptive: false, askBeforePasteHTML: false, askBeforePasteFromWord: false, defaultActionOnPaste: 'insert_as_html'
+            });
+            htmlStatus.textContent = '';
+        } catch (e) {
+            htmlStatus.textContent = "The editor couldn't load. Check the internet connection and try again.";
+            return;
+        }
+    }
+    jodit.value = htmlTarget.insert ? '' : htmlTarget.html;
+    try { jodit.s.focus(); } catch (e) {}
+}
+
+function closeHtmlEditor() { htmlModal.classList.add('hidden'); shorthand.focus(); }
+
+document.getElementById('btn-html-edit').addEventListener('click', openHtmlEditor);
+document.getElementById('btn-html-cancel').addEventListener('click', closeHtmlEditor);
+document.getElementById('btn-html-done').addEventListener('click', () => {
+    if (!jodit || !htmlTarget) return closeHtmlEditor();
+    const html = cleanHtml(jodit.value);
+    const s = shorthand.session;
+    if (htmlTarget.insert) {
+        const row = htmlTarget.row, line = s.getLine(row);
+        const block = '[content]\n<<<\n' + html + '\n>>>';
+        if (line.trim()) s.insert({ row, column: line.length }, '\n' + block);
+        else s.replace(new Range(row, 0, row, line.length), block);
+    } else {
+        const endLen = s.getLine(htmlTarget.end).length;
+        s.replace(new Range(htmlTarget.head, 0, htmlTarget.end, endLen), htmlTarget.prefix + '\n<<<\n' + html + '\n>>>');
+    }
+    closeHtmlEditor();
+});
+
 snippetModal.addEventListener('click', (e) => {
     if (e.target === snippetModal) {
         snippetModal.classList.add('hidden');
