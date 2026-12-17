@@ -2651,28 +2651,45 @@ snippetSearch.addEventListener('keydown', (e) => {
 });
 document.getElementById('btn-close-modal').addEventListener('click', () => snippetModal.classList.add('hidden'));
 
-// Visual HTML editor (Jodit, MIT). Loaded from the CDN only on first use, pinned and integrity-checked.
-const JODIT_FILES = {
-    js: { url: 'https://cdn.jsdelivr.net/npm/jodit@4.22.3/es2021.en/jodit.fat.min.js', sri: 'sha384-isiQUzWZsJmBYYYWys59FJ1aCZl6egQT/J3LdHqut3M40L9Tlh5wqySJ7OplwgGE' },
-    css: { url: 'https://cdn.jsdelivr.net/npm/jodit@4.22.3/es2021.en/jodit.fat.min.css', sri: 'sha384-OECVjJfE4766mevzGLyqRPtMnWvoTwRTILSBtGM8C6WNZT9MNMj1EiN/+7PAJkQ4' }
-};
-let joditLoading = null, jodit = null, htmlTarget = null;
+// Visual HTML editor: TinyMCE 6.8.6 (MIT). Loaded from the CDN only on first use; every file is pinned and integrity-checked.
+// TinyMCE normally fetches its theme, icons and plugins itself (unchecked), so they are loaded here first and it finds them ready.
+const TINY_BASE = 'https://cdn.jsdelivr.net/npm/tinymce@6.8.6/';
+const TINY_FILES = [
+    ['tinymce.min.js', 'sha384-zFzebFBjO2w19oyogAFilUklY4d79QgCG5KxflEIHzc03UVoZ7hTQ9MsM334s4yD'],
+    ['themes/silver/theme.min.js', 'sha384-/IPoXlKgG2j9RPK5Wx2Px7lTtZ9oOzvsf7HdLG5lN/nLYwomQDWwph+YD1eGQJad'],
+    ['models/dom/model.min.js', 'sha384-8CxFkydK81EHDbDNm3Ol89PQD2ops0m8xECqIA6+3BkL/2ZGHiCUdU9w1LYcSCgV'],
+    ['icons/default/icons.min.js', 'sha384-2bUb6AbyCGNDI9dMI0U0Y4Ypw/qi8VbFId7HsM7LYpuBMJUa/swBW8oztoBfmMea'],
+    ['plugins/lists/plugin.min.js', 'sha384-abOg/9MQfQVEuK7gDXe8MWrNOadP3X6+h0UsYBHQ6rwyfzy0JF8jK4Sl7N4Lt71F'],
+    ['plugins/link/plugin.min.js', 'sha384-UaPXkCv5COxCEvFWVUG6FNt1qSiYUtXJQKAz6ukVDPha21R3lwgOXjs4L4QaEDAK'],
+    ['plugins/image/plugin.min.js', 'sha384-MygxiJ+xZnEMJpyy/GxbAVFe9NmRSiyKOp7S2QEzc8WAZg+SjHXSkvQfQ5c48uxw'],
+    ['plugins/table/plugin.min.js', 'sha384-8raEPRD4xBfSjgNnAFeekE3UWVINW17brfm+AxRzS/kOck5/hvZA7tDddBYXvTkr'],
+    ['plugins/code/plugin.min.js', 'sha384-YMSyplok3vqGsic8b6BJoDavRrrYtpIHbucwvWEmvmqsQS/8eFjwrh4A1Sv3iiz5']
+];
+const TINY_SKIN = ['skins/ui/oxide/skin.min.css', 'sha384-VOe2H8P4tTRefXHRY4nK9a37b4IagU1k1YQDnH6q8xhRRsrXJw7ln1LM+QXHlfV7'];
+const TINY_SKIN_CONTENT = ['skins/ui/oxide/content.min.css', 'sha384-/UNxhMt4lbVMUh4N0YJi1yc0i2S9LNSGceUWUpqQFafVPEbNdNvy2KsWM9dVsN/R'];
+const HTML_LINE_HEIGHT = '1.15';
+let tinyLoading = null, tinyEditor = null, htmlTarget = null;
 const htmlModal = document.getElementById('html-modal');
 const htmlStatus = document.getElementById('html-modal-status');
 
-function loadJodit() {
-    if (joditLoading) return joditLoading;
-    joditLoading = new Promise((resolve, reject) => {
-        const css = document.createElement('link');
-        Object.assign(css, { rel: 'stylesheet', href: JODIT_FILES.css.url, integrity: JODIT_FILES.css.sri, crossOrigin: 'anonymous' });
-        document.head.appendChild(css);
+function loadTiny() {
+    if (tinyLoading) return tinyLoading;
+    const script = ([file, sri]) => new Promise((resolve, reject) => {
         const js = document.createElement('script');
-        Object.assign(js, { src: JODIT_FILES.js.url, integrity: JODIT_FILES.js.sri, crossOrigin: 'anonymous' });
-        js.onload = () => resolve(window.Jodit);
-        js.onerror = () => { joditLoading = null; reject(new Error('load failed')); };
+        Object.assign(js, { src: TINY_BASE + file, integrity: sri, crossOrigin: 'anonymous' });
+        js.onload = resolve;
+        js.onerror = () => reject(new Error('Could not load ' + file));
         document.head.appendChild(js);
     });
-    return joditLoading;
+    tinyLoading = (async () => {
+        const css = document.createElement('link');
+        Object.assign(css, { rel: 'stylesheet', href: TINY_BASE + TINY_SKIN[0], integrity: TINY_SKIN[1], crossOrigin: 'anonymous' });
+        document.head.appendChild(css);
+        for (const f of TINY_FILES) await script(f); // in order: the core first, then what registers with it
+        const res = await fetch(TINY_BASE + TINY_SKIN_CONTENT[0], { integrity: TINY_SKIN_CONTENT[1] });
+        return res.ok ? res.text() : '';
+    })().catch(e => { tinyLoading = null; throw e; });
+    return tinyLoading;
 }
 
 // Finds the [content] / [html: tag] block at the cursor: its head line, its HTML and the lines it spans
@@ -2713,38 +2730,44 @@ function cleanHtml(html) {
         .split('\n').filter(l => l.trim() !== '>>>' && l.trim() !== '<<<').join('\n').trim();
 }
 
-// Blocks are single-spaced by default: Done wraps them in line-height 1, and opening one unwraps it again
-const LH_OPEN = '<div style="line-height: 1">', LH_CLOSE = '</div>';
+// Blocks get line height 1.15 by default: Done wraps them in it, and opening one unwraps it again
+const LH_OPEN = '<div style="line-height: ' + HTML_LINE_HEIGHT + '">', LH_CLOSE = '</div>';
 function unwrapLineHeight(html) {
     const body = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html').body;
     const nodes = [...body.childNodes].filter(n => n.nodeType === 1 || n.textContent.trim());
     const w = nodes.length === 1 ? nodes[0] : null;
-    return w && w.tagName === 'DIV' && w.attributes.length === 1 && w.style.length === 1 && w.style.lineHeight === '1' ? w.innerHTML.trim() : html;
+    return w && w.tagName === 'DIV' && w.attributes.length === 1 && w.style.length === 1 && ['1', HTML_LINE_HEIGHT].includes(w.style.lineHeight) ? w.innerHTML.trim() : html;
 }
 
 async function openHtmlEditor() {
     htmlTarget = findHtmlBlock();
     document.getElementById('html-modal-title').textContent = htmlTarget.insert ? 'New [content] block' : 'Editing ' + htmlTarget.prefix;
     htmlModal.classList.remove('hidden');
-    if (!jodit) {
+    if (!tinyEditor) {
         htmlStatus.textContent = 'Loading the editor...';
         try {
-            const J = await loadJodit();
-            jodit = J.make('#html-editor-area', {
-                theme: 'default', height: 420, hidePoweredByJodit: true, showXPathInStatusbar: false,
-                toolbarAdaptive: false, askBeforePasteHTML: false, askBeforePasteFromWord: false, defaultActionOnPaste: 'insert_as_html',
-                buttons: ['bold', 'italic', 'underline', 'eraser', '|', 'ul', 'ol', '|', 'paragraph', 'fontsize', 'lineHeight', 'brush', '|',
-                    'align', 'indent', 'outdent', '|', 'link', 'image', 'table', 'hr', '|', 'undo', 'redo', '|', 'source'],
-                controls: { lineHeight: { list: J.atom([0.8, 0.9, 1, 1.15, 1.25, 1.5]) } }
+            const skinContent = await loadTiny();
+            const [ed] = await tinymce.init({
+                selector: '#html-editor-area', height: 420, skin: false, content_css: false,
+                content_style: skinContent + ' body { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 16px; color: #212529; background: #fff; line-height: ' + HTML_LINE_HEIGHT + '; margin: 12px; } h1, h2, h3, h4, h5, h6 { line-height: 1.2; }',
+                menubar: false, statusbar: false, branding: false, promotion: false, toolbar_mode: 'wrap',
+                plugins: 'lists link image table code',
+                toolbar: 'bold italic underline removeformat | bullist numlist | blocks fontsize lineheight forecolor | align indent outdent | link image table hr | undo redo | code',
+                block_formats: 'Paragraph=p; Heading 1=h1; Heading 2=h2; Heading 3=h3; Heading 4=h4',
+                font_size_formats: '12px 14px 16px 18px 20px 24px 32px',
+                line_height_formats: '0.8 0.9 1 1.15 1.25 1.5',
+                convert_urls: false, paste_data_images: false, image_uploadtab: false
             });
+            tinyEditor = ed;
             htmlStatus.textContent = '';
         } catch (e) {
             htmlStatus.textContent = "The editor couldn't load. Check the internet connection and try again.";
             return;
         }
     }
-    jodit.value = htmlTarget.insert ? '' : unwrapLineHeight(htmlTarget.html);
-    try { jodit.s.focus(); } catch (e) {}
+    tinyEditor.setContent(htmlTarget.insert ? '' : unwrapLineHeight(htmlTarget.html));
+    tinyEditor.undoManager.clear();
+    tinyEditor.focus();
 }
 
 function closeHtmlEditor() { htmlModal.classList.add('hidden'); shorthand.focus(); }
@@ -2752,8 +2775,8 @@ function closeHtmlEditor() { htmlModal.classList.add('hidden'); shorthand.focus(
 document.getElementById('btn-html-edit').addEventListener('click', openHtmlEditor);
 document.getElementById('btn-html-cancel').addEventListener('click', closeHtmlEditor);
 document.getElementById('btn-html-done').addEventListener('click', () => {
-    if (!jodit || !htmlTarget) return closeHtmlEditor();
-    let html = cleanHtml(jodit.value);
+    if (!tinyEditor || !htmlTarget) return closeHtmlEditor();
+    let html = cleanHtml(tinyEditor.getContent());
     if (html) html = LH_OPEN + '\n' + html + '\n' + LH_CLOSE;
     const s = shorthand.session;
     if (htmlTarget.insert) {
@@ -2877,7 +2900,7 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
                 '`[content]` followed by HTML adds text, such as instructions. `[html: h2]` followed by text adds a heading; use any HTML tag in place of h2.',
                 '[html: h2] Before You Start\n[content] <p>Check the area is clear before starting.</p>'],
             ['How do I format text or HTML without another app?',
-                'Click the `</>` button above the shorthand. On a `[content]` or `[html: tag]` line it opens that block in a visual editor; anywhere else it starts a new `[content]` block. Format the text and click Done. Text is single-spaced (line height 1); select text and use the line-height button to tighten (0.8, 0.9) or loosen it. Enter starts a new paragraph, Shift+Enter a new line with no gap. To paste HTML from another editor, use the editor\'s own `</>` Source button. You can also type the HTML yourself: `[content]`, then `<<<`, the HTML, and `>>>`.',
+                'Click the `</>` button above the shorthand. On a `[content]` or `[html: tag]` line it opens that block in a visual editor; anywhere else it starts a new `[content]` block. Format the text and click Done. Line height is 1.15 by default; select text and use the line-height button to tighten (0.8, 0.9, 1) or loosen it. Enter starts a new paragraph, Shift+Enter a new line with no gap. To paste HTML from another editor, use the editor\'s own Source code button (the last one). You can also type the HTML yourself: `[content]`, then `<<<`, the HTML, and `>>>`.',
                 '[content]\n<<<\n<p>Paste HTML here</p>\n>>>'],
             ['How do I give people text to copy, like an AI prompt?',
                 'Put `[copy]` and a title on its own line, then `<<<`, the text, and `>>>`. The form shows the text in a box with a Copy button. The box never appears on the printed copy.',
