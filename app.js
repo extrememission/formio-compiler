@@ -2715,14 +2715,14 @@ function cleanHtml(html) {
 
 async function openHtmlEditor() {
     htmlTarget = findHtmlBlock();
-    document.getElementById('html-modal-title').textContent = htmlTarget.insert ? 'New HTML block' : 'Edit HTML: ' + htmlTarget.prefix;
+    document.getElementById('html-modal-title').textContent = htmlTarget.insert ? 'New [content] block' : 'Editing ' + htmlTarget.prefix;
     htmlModal.classList.remove('hidden');
     if (!jodit) {
         htmlStatus.textContent = 'Loading the editor...';
         try {
             const J = await loadJodit();
             jodit = J.make('#html-editor-area', {
-                theme: isDarkTheme ? 'dark' : 'default', height: 460, hidePoweredByJodit: true, showXPathInStatusbar: false,
+                theme: 'default', height: 420, hidePoweredByJodit: true, showXPathInStatusbar: false,
                 removeButtons: ['about', 'file'], toolbarAdaptive: false, askBeforePasteHTML: false, askBeforePasteFromWord: false, defaultActionOnPaste: 'insert_as_html'
             });
             htmlStatus.textContent = '';

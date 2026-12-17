@@ -83,15 +83,16 @@
     </nav>
 
     <div id="html-modal" class="modal-overlay hidden">
-        <div class="modal-content html-modal-content">
-            <div class="modal-header">
-                <h2><i class="fa-solid fa-code"></i> <span id="html-modal-title">Edit HTML</span></h2>
+        <div class="html-card">
+            <div id="html-modal-status"></div>
+            <textarea id="html-editor-area"></textarea>
+            <div class="html-card-bar">
+                <span id="html-modal-title">Edit HTML</span>
                 <div class="html-modal-actions">
-                    <button id="btn-html-cancel" class="btn-text">Cancel</button>
-                    <button id="btn-html-done" class="btn-primary">Done</button>
+                    <button id="btn-html-cancel" class="html-btn">Cancel</button>
+                    <button id="btn-html-done" class="html-btn html-btn-done">Done</button>
                 </div>
             </div>
-            <div class="modal-body"><div id="html-modal-status" class="snippet-empty"></div><textarea id="html-editor-area"></textarea></div>
         </div>
     </div>
 
