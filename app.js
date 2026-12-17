@@ -2713,6 +2713,15 @@ function cleanHtml(html) {
         .split('\n').filter(l => l.trim() !== '>>>' && l.trim() !== '<<<').join('\n').trim();
 }
 
+// Blocks are single-spaced by default: Done wraps them in line-height 1, and opening one unwraps it again
+const LH_OPEN = '<div style="line-height: 1">', LH_CLOSE = '</div>';
+function unwrapLineHeight(html) {
+    const body = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html').body;
+    const nodes = [...body.childNodes].filter(n => n.nodeType === 1 || n.textContent.trim());
+    const w = nodes.length === 1 ? nodes[0] : null;
+    return w && w.tagName === 'DIV' && w.attributes.length === 1 && w.style.length === 1 && w.style.lineHeight === '1' ? w.innerHTML.trim() : html;
+}
+
 async function openHtmlEditor() {
     htmlTarget = findHtmlBlock();
     document.getElementById('html-modal-title').textContent = htmlTarget.insert ? 'New [content] block' : 'Editing ' + htmlTarget.prefix;
@@ -2723,7 +2732,10 @@ async function openHtmlEditor() {
             const J = await loadJodit();
             jodit = J.make('#html-editor-area', {
                 theme: 'default', height: 420, hidePoweredByJodit: true, showXPathInStatusbar: false,
-                removeButtons: ['about', 'file'], toolbarAdaptive: false, askBeforePasteHTML: false, askBeforePasteFromWord: false, defaultActionOnPaste: 'insert_as_html'
+                toolbarAdaptive: false, askBeforePasteHTML: false, askBeforePasteFromWord: false, defaultActionOnPaste: 'insert_as_html',
+                buttons: ['bold', 'italic', 'underline', 'eraser', '|', 'ul', 'ol', '|', 'paragraph', 'fontsize', 'lineHeight', 'brush', '|',
+                    'align', 'indent', 'outdent', '|', 'link', 'image', 'table', 'hr', '|', 'undo', 'redo', '|', 'source'],
+                controls: { lineHeight: { list: J.atom([0.8, 0.9, 1, 1.15, 1.25, 1.5]) } }
             });
             htmlStatus.textContent = '';
         } catch (e) {
@@ -2731,7 +2743,7 @@ async function openHtmlEditor() {
             return;
         }
     }
-    jodit.value = htmlTarget.insert ? '' : htmlTarget.html;
+    jodit.value = htmlTarget.insert ? '' : unwrapLineHeight(htmlTarget.html);
     try { jodit.s.focus(); } catch (e) {}
 }
 
@@ -2741,7 +2753,8 @@ document.getElementById('btn-html-edit').addEventListener('click', openHtmlEdito
 document.getElementById('btn-html-cancel').addEventListener('click', closeHtmlEditor);
 document.getElementById('btn-html-done').addEventListener('click', () => {
     if (!jodit || !htmlTarget) return closeHtmlEditor();
-    const html = cleanHtml(jodit.value);
+    let html = cleanHtml(jodit.value);
+    if (html) html = LH_OPEN + '\n' + html + '\n' + LH_CLOSE;
     const s = shorthand.session;
     if (htmlTarget.insert) {
         const row = htmlTarget.row, line = s.getLine(row);
@@ -2863,8 +2876,8 @@ snippetModal.querySelectorAll('.modal-tab').forEach(tab => {
             ['How do I add instructions or a heading?',
                 '`[content]` followed by HTML adds text, such as instructions. `[html: h2]` followed by text adds a heading; use any HTML tag in place of h2.',
                 '[html: h2] Before You Start\n[content] <p>Check the area is clear before starting.</p>'],
-            ['How do I paste HTML from TinyMCE or another editor?',
-                'Put `[content]` on its own line, then `<<<`, paste the HTML, and end with `>>>`. Everything in between stays HTML, blank lines included. `[html: div]` works the same way.',
+            ['How do I format text or HTML without another app?',
+                'Click the `</>` button above the shorthand. On a `[content]` or `[html: tag]` line it opens that block in a visual editor; anywhere else it starts a new `[content]` block. Format the text and click Done. Text is single-spaced (line height 1); select text and use the line-height button to tighten (0.8, 0.9) or loosen it. Enter starts a new paragraph, Shift+Enter a new line with no gap. To paste HTML from another editor, use the editor\'s own `</>` Source button. You can also type the HTML yourself: `[content]`, then `<<<`, the HTML, and `>>>`.',
                 '[content]\n<<<\n<p>Paste HTML here</p>\n>>>'],
             ['How do I give people text to copy, like an AI prompt?',
                 'Put `[copy]` and a title on its own line, then `<<<`, the text, and `>>>`. The form shows the text in a box with a Copy button. The box never appears on the printed copy.',
